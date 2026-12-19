@@ -2,10 +2,12 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Mic, MicOff, Keyboard, Send, X } from 'lucide-react';
 
 const SAMPLE_PHRASES = [
+  '왼쪽 모유수유 시작해',
+  '모유수유 끝났어',
   '왼쪽 모유 15분 먹었어',
   '분유 120미리 10분 동안 먹임',
-  '방금 응가했어',
-  '12월 21일 아빠 스키캠프',
+  '방금 응가 많이 했어',
+  '12월 21일부터 23일까지 아빠 스키캠프',
   '오늘 첫 뒤집기 성공',
 ];
 

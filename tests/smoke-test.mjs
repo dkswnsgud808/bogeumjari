@@ -41,6 +41,27 @@ console.log('1) Voice parser — 5 required prompt examples');
   assert.equal(r1.data.type, 'breast_left');
   assert.equal(r1.data.durationMinutes, 15);
 
+  const rTimerStartL = parseNaturalInput('왼쪽 모유수유 시작해', { now: fixedNow, members: sampleMembers });
+  assert.equal(rTimerStartL.intent, 'timer_start');
+  assert.equal(rTimerStartL.data.type, 'breast_left');
+
+  const rTimerStartR = parseNaturalInput('오른쪽 모유 시작', { now: fixedNow, members: sampleMembers });
+  assert.equal(rTimerStartR.intent, 'timer_start');
+  assert.equal(rTimerStartR.data.type, 'breast_right');
+
+  const rTimerStop1 = parseNaturalInput('모유수유 끝났어', { now: fixedNow, members: sampleMembers });
+  assert.equal(rTimerStop1.intent, 'timer_stop');
+
+  const rTimerStop2 = parseNaturalInput('끝났어', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rTimerStop2.intent, 'timer_stop');
+
+  const rTimerCancel = parseNaturalInput('모유 타이머 취소해줘', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rTimerCancel.intent, 'timer_cancel');
+
+  const rFeedWithDurStop = parseNaturalInput('왼쪽 모유 15분 다 먹었어', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rFeedWithDurStop.intent, 'feeding');
+  assert.equal(rFeedWithDurStop.data.durationMinutes, 15);
+
   const r2 = parseNaturalInput('분유 120미리 10분 동안 먹임', { now: fixedNow, members: sampleMembers });
   assert.equal(r2.intent, 'feeding');
   assert.equal(r2.data.type, 'formula');

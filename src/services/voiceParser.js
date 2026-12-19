@@ -419,13 +419,62 @@ export function parseNaturalInput(rawText, context = {}) {
     return dt.toISOString();
   };
 
-  // 1. 모유 수유 감지 (좌/우)
   const hasFormulaKeyword = /분유|젖병|유축/.test(text);
   const hasBreastKeyword = /모유|직수|젖|쭈쭈/.test(text);
   const hasLeft = /왼쪽|좌측|왼\s*가슴|좌\s*모유|왼편/.test(text);
   const hasRight = /오른쪽|우측|오른\s*가슴|우\s*모유|오른편/.test(text);
   const hasFeedVerb = /먹었|먹임|먹였|수유|직수|마셨|마심/.test(text);
+  const hasTimerWord = /타이머/.test(text);
+  const hasActiveTimer = Boolean(context.hasActiveTimer);
 
+  // 0. 음성 모유 타이머 제어 (시작 / 종료 / 취소)
+  if (duration === null && volumeMl === null && !hasFormulaKeyword) {
+    // 0-1. 타이머 취소
+    if ((hasBreastKeyword || hasLeft || hasRight || hasTimerWord || hasActiveTimer) && /(타이머\s*)?(취소|삭제|없애)/.test(text) && (hasBreastKeyword || hasTimerWord || hasActiveTimer)) {
+      return {
+        intent: 'timer_cancel',
+        confidence: 0.94,
+        rawText: text,
+        summary: '실행 중인 모유 타이머를 취소할게요',
+        data: { action: 'cancel' },
+      };
+    }
+
+    // 0-2. 타이머 시작 ("왼쪽 모유수유 시작해", "오른쪽 모유 시작", "직수 타이머 켜줘")
+    if ((hasBreastKeyword || hasLeft || hasRight || hasTimerWord) && /(시작|켜|틀어|재\s*줘|재\b|측정|스타트)/.test(text)) {
+      const side = hasRight && !hasLeft ? 'breast_right' : 'breast_left';
+      const sideLabel = side === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+      return {
+        intent: 'timer_start',
+        confidence: 0.96,
+        rawText: text,
+        summary: `${sideLabel} 타이머를 시작했어요`,
+        data: { type: side },
+      };
+    }
+
+    // 0-3. 타이머 종료 및 자동 기록 ("모유수유 끝났어", "수유 종료", 또는 타이머 실행 중 "끝났어" / "다 먹었어")
+    const isStopWithKeyword =
+      (hasBreastKeyword || hasLeft || hasRight || hasTimerWord || /수유/.test(text)) &&
+      /(끝|종료|완료|멈춰|중지|그만|다\s*먹|마쳤|마침|스톱|스탑)/.test(text);
+    const isStandaloneStop =
+      hasActiveTimer &&
+      /^(?:끝났어|끝났어요|끝|다\s*먹었어|다\s*먹었어요|다\s*먹임|종료|종료해|멈춰|멈춰\s*줘|그만|완료|스톱|스탑|저장해|기록해)\.?$/.test(
+        text
+      );
+
+    if (isStopWithKeyword || isStandaloneStop) {
+      return {
+        intent: 'timer_stop',
+        confidence: 0.96,
+        rawText: text,
+        summary: '모유 수유 타이머를 종료하고 기록해요',
+        data: { action: 'stop' },
+      };
+    }
+  }
+
+  // 1. 모유 수유 감지 (좌/우)
   if (!hasFormulaKeyword && (hasBreastKeyword || ((hasLeft || hasRight) && (hasFeedVerb || duration !== null)))) {
     const side = hasRight && !hasLeft ? 'breast_right' : 'breast_left';
     const sideLabel = side === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';

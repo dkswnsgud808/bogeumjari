@@ -24,6 +24,7 @@ import AppHeader from './components/layout/AppHeader.jsx';
 import BottomNav from './components/layout/BottomNav.jsx';
 import HomeTab from './components/home/HomeTab.jsx';
 import RecordTab from './components/record/RecordTab.jsx';
+import ActiveTimerBanner from './components/record/ActiveTimerBanner.jsx';
 import CalendarTab from './components/calendar/CalendarTab.jsx';
 import HealthTab from './components/health/HealthTab.jsx';
 import AlbumTab from './components/album/AlbumTab.jsx';
@@ -480,12 +481,98 @@ export default function App() {
     });
   };
 
+  const currentBabyTimer =
+    appState.activeTimer && appState.activeTimer.babyId === activeBaby?.id
+      ? appState.activeTimer
+      : null;
+
+  const getTimerElapsedMs = (timer) => {
+    if (!timer) return 0;
+    return (
+      (timer.accumulatedMs || 0) +
+      (timer.pausedAt
+        ? 0
+        : Math.max(0, Date.now() - new Date(timer.resumedAt || timer.startedAt).getTime()))
+    );
+  };
+
+  const handleStartBreastTimer = (type) => {
+    const sideLabel = type === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+    if (currentBabyTimer && currentBabyTimer.type === type && !currentBabyTimer.pausedAt) {
+      showToast({
+        kind: 'info',
+        title: `${sideLabel} 측정 중`,
+        summary: "이미 타이머가 돌아가고 있어요. 끝나면 '모유수유 끝났어'라고 말씀해 주세요.",
+        durationMs: 3000,
+      });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    handleSaveTimer({
+      babyId: activeBaby?.id,
+      type,
+      startedAt: nowIso,
+      resumedAt: nowIso,
+      pausedAt: null,
+      accumulatedMs: 0,
+    });
+    showToast({
+      kind: 'info',
+      title: `${sideLabel} 타이머 시작`,
+      summary: "끝나면 '모유수유 끝났어'라고 말씀해 주세요!",
+      durationMs: 3500,
+    });
+  };
+
+  const handlePauseResumeTimer = () => {
+    if (!currentBabyTimer) return;
+    if (!currentBabyTimer.pausedAt) {
+      handleSaveTimer({
+        ...currentBabyTimer,
+        accumulatedMs: getTimerElapsedMs(currentBabyTimer),
+        pausedAt: new Date().toISOString(),
+      });
+    } else {
+      handleSaveTimer({
+        ...currentBabyTimer,
+        resumedAt: new Date().toISOString(),
+        pausedAt: null,
+      });
+    }
+  };
+
+  const handleStopAndSaveBreastTimer = (source = 'voice') => {
+    if (!currentBabyTimer) {
+      showToast({
+        kind: 'warning',
+        title: '타이머 없음',
+        summary: "실행 중인 모유 타이머가 없어요. '왼쪽 모유수유 시작해'라고 먼저 말씀해 주세요.",
+        durationMs: 3500,
+      });
+      return;
+    }
+    const elapsedSeconds = Math.floor(getTimerElapsedMs(currentBabyTimer) / 1000);
+    const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+    const timerType = currentBabyTimer.type;
+    const timerStartedAt = currentBabyTimer.startedAt;
+    handleSaveTimer(null);
+    handleAddFeeding({
+      type: timerType,
+      startedAt: timerStartedAt,
+      endedAt: new Date().toISOString(),
+      durationMinutes,
+      source,
+      memo: '',
+    });
+  };
+
   /* ---- Voice / Text Omnibar ---- */
   const handleOmnibarSubmit = (rawText, source = 'voice') => {
     const parsed = parseNaturalInput(rawText, {
       now: new Date(),
       members: appState.members,
       activeBabyName: activeBaby?.name || '',
+      hasActiveTimer: Boolean(currentBabyTimer),
     });
 
     if (parsed.intent === 'unknown' || !parsed.data) {
@@ -496,6 +583,34 @@ export default function App() {
         rawText,
         durationMs: 4000,
       });
+      return;
+    }
+
+    if (parsed.intent === 'timer_start') {
+      handleStartBreastTimer(parsed.data.type);
+      return;
+    }
+    if (parsed.intent === 'timer_stop') {
+      handleStopAndSaveBreastTimer(source);
+      return;
+    }
+    if (parsed.intent === 'timer_cancel') {
+      if (currentBabyTimer) {
+        handleSaveTimer(null);
+        showToast({
+          kind: 'info',
+          title: '타이머 취소됨',
+          summary: '진행 중이던 모유 타이머를 취소했어요.',
+          durationMs: 2500,
+        });
+      } else {
+        showToast({
+          kind: 'warning',
+          title: '타이머 없음',
+          summary: '취소할 모유 타이머가 없어요.',
+          durationMs: 2500,
+        });
+      }
       return;
     }
 
@@ -636,6 +751,15 @@ export default function App() {
           onSelectAuthor={handleSelectAuthor}
           onOpenSettings={handleOpenSettings}
         />
+
+        {currentBabyTimer && activeTab !== 'record' && (
+          <ActiveTimerBanner
+            activeTimer={currentBabyTimer}
+            onPauseResume={handlePauseResumeTimer}
+            onFinish={() => handleStopAndSaveBreastTimer('timer')}
+            onCancel={() => handleSaveTimer(null)}
+          />
+        )}
 
         <main className="flex-1 px-4 pt-4 pb-44 overflow-x-hidden">
           {/* 이미 다른 가족으로 로그인한 상태에서 초대 링크(?invite=CODE)로 접속한 경우 */}
