@@ -1,11 +1,10 @@
 /**
- * Firebase 초기화 모듈 (Vite 환경변수 기반)
+ * Firebase 초기화 모듈 (Vite 환경변수 기반, 100% 무료 Spark 플랜 지원)
  * 실제 설정값은 프로젝트 루트의 .env 파일에만 저장하세요.
  */
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: import.meta.env?.VITE_FIREBASE_API_KEY || '',
@@ -21,7 +20,6 @@ export function isFirebaseConfigured() {
     firebaseConfig.apiKey &&
       firebaseConfig.authDomain &&
       firebaseConfig.projectId &&
-      firebaseConfig.storageBucket &&
       firebaseConfig.messagingSenderId &&
       firebaseConfig.appId
   );
@@ -40,10 +38,9 @@ export function getFirebaseInstances() {
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   const auth = getAuth(app);
   const db = getFirestore(app);
-  const storage = getStorage(app);
   const googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-  cachedInstances = { app, auth, db, storage, googleProvider };
+  cachedInstances = { app, auth, db, storage: null, googleProvider };
   return cachedInstances;
 }

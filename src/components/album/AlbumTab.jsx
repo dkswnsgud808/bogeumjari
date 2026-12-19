@@ -94,7 +94,7 @@ export default function AlbumTab({
               </h2>
               <p className="text-[10px] text-ink-400 dark:text-[#8E7F79]">
                 {isFirebaseMode
-                  ? 'Firebase Storage에 가족 전용으로 안전하게 저장돼요'
+                  ? '무료 클라우드(Firestore)에 자동 압축 저장되어 가족끼리 실시간 공유돼요'
                   : '로컬 모드에서는 기기 브라우저에 저장돼요'}
               </p>
             </div>

@@ -1,11 +1,11 @@
 /**
  * 데이터 저장소 추상화 레이어 (보금자리)
- * - Firebase 설정 완료 & 로그인 시: Firestore 실시간 동기화(onSnapshot) + Storage 업로드
+ * - Firebase 설정 완료 & 로그인 시 (100% 무료 Spark 플랜 지원): Firestore 실시간 동기화(onSnapshot)
  *   * users/{uid}: { displayName, familyId, role }
  *   * invites/{code}: { familyId, createdBy, expiresAt } (24시간 뒤 만료)
  *   * families/{familyId}: { name, ownerUid, memberUids: [uid...], members: { [uid]: { role, joinedAt, ... } } }
  *   * families/{familyId}/babies | logs | events | milestones | vaccinations | albums
- *   * Storage: families/{familyId}/albums/{photoId}.jpg
+ *   * 추억 앨범: 유료 Storage 없이 자동 압축 JPEG Data URL로 Firestore 문서에 안전하게 저장
  * - Firebase 미설정(또는 로컬 체험 모드) 시: 브라우저 localStorage로 동일 API 동작
  */
 
@@ -21,12 +21,6 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import {
-  deleteObject,
-  getDownloadURL,
-  ref as storageRef,
-  uploadBytes,
-} from 'firebase/storage';
 import { createId } from '../utils/idUtils.js';
 import { toLocalDateString } from '../utils/dateUtils.js';
 import { getFirebaseInstances } from './firebase.js';
@@ -1454,22 +1448,41 @@ export function toggleVaccinationRecord({ babyId, scheduleId, completed, complet
   return saveAppState({ ...state, vaccinations: nextList });
 }
 
-/* ==================== 추억 앨범 CRUD (Storage: families/{familyId}/albums/{photoId}.jpg) ==================== */
+/**
+ * 무료 Firestore 문서 용량 제한(1 MiB) 안에서 안전하게 저장하기 위해 단계적으로 JPEG 압축합니다.
+ */
+async function compressImageUnderLimit(file, maxChars = 650000) {
+  const presets = [
+    { maxEdge: 1200, quality: 0.8 },
+    { maxEdge: 960, quality: 0.72 },
+    { maxEdge: 800, quality: 0.62 },
+    { maxEdge: 640, quality: 0.55 },
+  ];
+
+  let lastResult = null;
+  for (const preset of presets) {
+    lastResult = await compressImageToJpeg(file, preset.maxEdge, preset.quality);
+    if (lastResult?.dataUrl && lastResult.dataUrl.length <= maxChars) {
+      return lastResult;
+    }
+  }
+  if (lastResult?.dataUrl && lastResult.dataUrl.length > 900000) {
+    throw new Error('사진 용량이 너무 커서 무료 저장소에 올릴 수 없어요. 다른 사진을 선택해 주세요.');
+  }
+  return lastResult;
+}
+
+/* ==================== 추억 앨범 CRUD (100% 무료 Firestore 압축 저장) ==================== */
 
 export async function uploadAlbumPhoto({ file, date, caption = '', babyId }) {
   const now = new Date().toISOString();
   const photoId = createId('photo');
-  const { blob, dataUrl } = await compressImageToJpeg(file, 1600, 0.85);
+  const compressed = await compressImageUnderLimit(file, 650000);
 
   if (isFirebaseMode()) {
-    const { db, storage } = getFirebaseInstances();
+    const { db } = getFirebaseInstances();
     const familyId = runtimeContext.familyId;
     const { author, authorMemberId } = resolveAuthorInfo(null);
-    const path = `families/${familyId}/albums/${photoId}.jpg`;
-    const fileRef = storageRef(storage, path);
-
-    await uploadBytes(fileRef, blob, { contentType: 'image/jpeg' });
-    const downloadUrl = await getDownloadURL(fileRef);
 
     const record = {
       id: photoId,
@@ -1479,8 +1492,9 @@ export async function uploadAlbumPhoto({ file, date, caption = '', babyId }) {
       authorMemberId,
       date: date || toLocalDateString(),
       caption: (caption || '').trim(),
-      storagePath: path,
-      imageUrl: downloadUrl,
+      storageMode: 'firestore_free',
+      storagePath: '',
+      imageUrl: compressed.dataUrl,
       createdAt: now,
       updatedAt: now,
     };
@@ -1489,8 +1503,7 @@ export async function uploadAlbumPhoto({ file, date, caption = '', babyId }) {
     return { state: null, record };
   }
 
-  // 로컬 모드: 컴팩트 리사이즈 후 localStorage 저장
-  const compact = await compressImageToJpeg(file, 900, 0.72);
+  // 로컬 모드: 동일 압축 Data URL로 localStorage 저장
   const state = loadAppState();
   const { author, authorMemberId } = resolveAuthorInfo(state);
   const record = {
@@ -1501,8 +1514,9 @@ export async function uploadAlbumPhoto({ file, date, caption = '', babyId }) {
     authorMemberId,
     date: date || toLocalDateString(),
     caption: (caption || '').trim(),
+    storageMode: 'local',
     storagePath: '',
-    imageUrl: compact.dataUrl || dataUrl,
+    imageUrl: compressed.dataUrl,
     createdAt: now,
     updatedAt: now,
   };
@@ -1513,16 +1527,8 @@ export async function uploadAlbumPhoto({ file, date, caption = '', babyId }) {
 export async function deleteAlbumPhoto(photo) {
   if (!photo?.id) return null;
   if (isFirebaseMode()) {
-    const { db, storage } = getFirebaseInstances();
+    const { db } = getFirebaseInstances();
     const familyId = runtimeContext.familyId;
-    const path = photo.storagePath || `families/${familyId}/albums/${photo.id}.jpg`;
-    try {
-      await deleteObject(storageRef(storage, path));
-    } catch (err) {
-      if (err?.code !== 'storage/object-not-found') {
-        console.warn('Storage 사진 삭제 경고:', err);
-      }
-    }
     await deleteDoc(doc(db, 'families', familyId, 'albums', photo.id));
     return null;
   }
