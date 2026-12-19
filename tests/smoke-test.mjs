@@ -199,10 +199,26 @@ console.log('3) Korean health schedule — vaccinations & checkups D-Day');
   assert.ok(VACCINATIONS_DATA.length >= 25);
   assert.equal(CHECKUPS_DATA.length, 8);
   const bcg = computeScheduleItemStatus(VACCINATIONS_DATA[0], '2026-12-01', null, new Date(2026, 11, 19));
+  assert.equal(bcg.startDate, '2026-12-01');
   assert.equal(bcg.dueDate, '2026-12-29');
+  assert.equal(bcg.isAvailableNow, true);
   assert.equal(bcg.dDay, 10);
   assert.equal(bcg.status, 'upcoming');
   assert.equal(bcg.dDayLabel, 'D-10');
+
+  const hepb3Meta = VACCINATIONS_DATA.find((v) => v.id === 'vac_hepb_3');
+  const hepb3 = computeScheduleItemStatus(hepb3Meta, '2026-12-01', null, new Date(2026, 11, 19));
+  assert.equal(hepb3.startDate, '2027-06-01');
+  assert.equal(hepb3.dueDate, '2027-07-01');
+  assert.equal(hepb3.isAvailableNow, false);
+  assert.ok(hepb3.daysToStart > 0);
+  assert.ok(hepb3.dDayLabel.startsWith('시작 D-'));
+
+  const chk2 = computeScheduleItemStatus(CHECKUPS_DATA[1], '2026-07-27', null, new Date(2026, 11, 19));
+  assert.equal(chk2.startDate, '2026-11-27');
+  assert.equal(chk2.dueDate, '2027-01-27');
+  assert.equal(chk2.isAvailableNow, true);
+  assert.ok(chk2.daysToStart <= 0);
 
   const done = computeScheduleItemStatus(
     VACCINATIONS_DATA[0],

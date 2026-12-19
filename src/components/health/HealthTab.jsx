@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ShieldCheck, Stethoscope, CheckCircle2, Circle, AlertTriangle } from 'lucide-react';
+import { ShieldCheck, Stethoscope, CheckCircle2, Circle, AlertTriangle, Calendar } from 'lucide-react';
 import {
   VACCINATIONS_DATA,
   CHECKUPS_DATA,
@@ -35,9 +35,22 @@ export default function HealthTab({
 
   const stats = useMemo(() => {
     const completed = items.filter((i) => i.completed).length;
-    const urgent = items.filter((i) => !i.completed && (i.status === 'overdue' || i.status === 'upcoming' || i.status === 'due_now')).length;
-    return { total: items.length, completed, urgent };
+    const availableNowCount = items.filter((i) => i.isAvailableNow).length;
+    const overdueCount = items.filter((i) => !i.completed && i.status === 'overdue').length;
+    const nextFutureItem =
+      items
+        .filter((i) => !i.completed && i.daysToStart !== null && i.daysToStart > 0)
+        .sort((a, b) => a.daysToStart - b.daysToStart)[0] || null;
+    return {
+      total: items.length,
+      completed,
+      availableNowCount,
+      overdueCount,
+      nextFutureItem,
+    };
   }, [items]);
+
+  const actionLabel = subTab === 'vaccine' ? '접종' : '검진';
 
   const visibleItems = useMemo(() => {
     if (filter === 'pending') return items.filter((i) => !i.completed);
@@ -78,10 +91,24 @@ export default function HealthTab({
           />
         </div>
 
-        {stats.urgent > 0 && (
+        {(stats.availableNowCount > 0 || stats.overdueCount > 0) && (
           <div className="mt-3 flex items-center gap-1.5 text-[11px] font-semibold text-peach-600 dark:text-peach-300 bg-peach-50 dark:bg-[#332421] px-3 py-2 rounded-xl">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            <span>권장 시기가 다가오거나 지난 항목이 {stats.urgent}건 있어요.</span>
+            <span>
+              지금 {actionLabel} 가능한 항목이 {stats.availableNowCount}건 있어요
+              {stats.overdueCount > 0 ? ` · 권장 기간 경과 ${stats.overdueCount}건` : ''}.
+            </span>
+          </div>
+        )}
+
+        {stats.nextFutureItem && (
+          <div className="mt-2 flex items-center gap-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-[#1E2E3D] px-3 py-2 rounded-xl">
+            <Calendar className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              다음 {actionLabel} 시작: {stats.nextFutureItem.name} ·{' '}
+              <span className="tabular-nums">{formatDateDot(stats.nextFutureItem.startDate)}</span>부터 (
+              {stats.nextFutureItem.dDayLabel})
+            </span>
           </div>
         )}
 
@@ -182,15 +209,43 @@ export default function HealthTab({
                   {item.dDayLabel}
                 </span>
               </div>
-              <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-ink-400 dark:text-[#9D8E87]">
+              <div className="flex items-center gap-1.5 flex-wrap mt-1 text-[11px] text-ink-400 dark:text-[#9D8E87]">
                 <span>{item.timingLabel}</span>
-                {item.dueDate && <span>· 마감 {formatDateDot(item.dueDate)}</span>}
+                {!item.completed && item.isAvailableNow && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      subTab === 'vaccine'
+                        ? 'bg-sage-50 dark:bg-[#1C2C25] text-sage-600 dark:text-sage-300'
+                        : 'bg-sky-50 dark:bg-[#1E2E3D] text-sky-600 dark:text-sky-300'
+                    }`}
+                  >
+                    지금 {actionLabel} 가능
+                  </span>
+                )}
+                {!item.completed && item.daysToStart !== null && item.daysToStart > 0 && item.startDate && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 dark:bg-[#1E2E3D] text-sky-600 dark:text-sky-300 tabular-nums">
+                    {formatDateDot(item.startDate)}부터 가능
+                  </span>
+                )}
+                {!item.completed && item.status === 'overdue' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300">
+                    권장 기간 경과
+                  </span>
+                )}
                 {item.completed && item.completedDate && (
                   <span className="text-sage-600 dark:text-sage-400 font-semibold">
                     · 완료일 {formatDateDot(item.completedDate)}
                   </span>
                 )}
               </div>
+              {item.startDate && item.dueDate && (
+                <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-ink-500 dark:text-[#B8A9A2] tabular-nums">
+                  <Calendar className="w-3 h-3 shrink-0 text-ink-400 dark:text-[#8E7F79]" />
+                  <span>
+                    {actionLabel} 가능 기간 · {formatDateDot(item.startDate)} ~ {formatDateDot(item.dueDate)}
+                  </span>
+                </div>
+              )}
             </div>
           </button>
         ))}

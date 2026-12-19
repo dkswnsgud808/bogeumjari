@@ -79,6 +79,8 @@ export function computeScheduleItemStatus(item, birthDateYmd, record = null, now
       memo: record?.memo || '',
       startDate: '',
       dueDate: '',
+      daysToStart: null,
+      isAvailableNow: false,
       dDay: null,
       dDayLabel: '-',
       status: record?.completed ? 'completed' : 'future',
@@ -99,6 +101,7 @@ export function computeScheduleItemStatus(item, birthDateYmd, record = null, now
   const daysToStart = Math.round((startDateObj.getTime() - today.getTime()) / 86400000);
 
   const completed = Boolean(record?.completed);
+  const isAvailableNow = !completed && daysToStart <= 0 && daysToDue >= 0;
   let status = 'future';
   let dDayLabel = '';
 
@@ -108,17 +111,17 @@ export function computeScheduleItemStatus(item, birthDateYmd, record = null, now
   } else if (daysToDue < 0) {
     status = 'overdue';
     dDayLabel = `D+${Math.abs(daysToDue)}`;
+  } else if (daysToStart > 0) {
+    status = daysToStart <= 14 ? 'upcoming' : 'future';
+    dDayLabel = `시작 D-${daysToStart}`;
   } else if (daysToDue === 0) {
     status = 'due_now';
     dDayLabel = 'D-Day';
   } else if (daysToDue <= 30) {
     status = 'upcoming';
     dDayLabel = `D-${daysToDue}`;
-  } else if (daysToStart <= 0) {
-    status = 'due_now';
-    dDayLabel = `D-${daysToDue}`;
   } else {
-    status = 'future';
+    status = 'due_now';
     dDayLabel = `D-${daysToDue}`;
   }
 
@@ -129,6 +132,8 @@ export function computeScheduleItemStatus(item, birthDateYmd, record = null, now
     memo: record?.memo || '',
     startDate: toLocalDateString(startDateObj),
     dueDate: toLocalDateString(dueDateObj),
+    daysToStart,
+    isAvailableNow,
     dDay: daysToDue,
     dDayLabel,
     status,
