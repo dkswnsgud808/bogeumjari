@@ -55,6 +55,41 @@ console.log('1) Voice parser — 5 required prompt examples');
   const rTimerStop2 = parseNaturalInput('끝났어', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
   assert.equal(rTimerStop2.intent, 'timer_stop');
 
+  for (const phrase of [
+    '방금 끝났어',
+    '이제 다 먹었어',
+    '끝났다',
+    '끝내줘',
+    '그만해',
+    '타이머 꺼줘',
+    '측정 종료',
+    '측정 끝',
+    '모유수유 다 했어',
+    '모유수유 끝났어!',
+    '모유수유 끈났어',
+  ]) {
+    const res = parseNaturalInput(phrase, { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+    assert.equal(res.intent, 'timer_stop', `Expected timer_stop for: ${phrase}, got ${res.intent}`);
+  }
+
+  const rTimerSwitchRight = parseNaturalInput('오른쪽으로 바꿔', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rTimerSwitchRight.intent, 'timer_switch');
+  assert.equal(rTimerSwitchRight.data.type, 'breast_right');
+
+  const rTimerSwitchToggle = parseNaturalInput('반대쪽', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rTimerSwitchToggle.intent, 'timer_switch');
+  assert.equal(rTimerSwitchToggle.data.type, 'toggle');
+
+  const rCalCancelWhileTimer = parseNaturalInput('12월 21일 일정 취소', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rCalCancelWhileTimer.intent, 'calendar');
+
+  const rDiaperWhileTimer = parseNaturalInput('방금 응가했어', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rDiaperWhileTimer.intent, 'diaper');
+
+  const rFormulaWhileTimer = parseNaturalInput('분유 120미리', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
+  assert.equal(rFormulaWhileTimer.intent, 'feeding');
+  assert.equal(rFormulaWhileTimer.data.type, 'formula');
+
   const rTimerCancel = parseNaturalInput('모유 타이머 취소해줘', { now: fixedNow, members: sampleMembers, hasActiveTimer: true });
   assert.equal(rTimerCancel.intent, 'timer_cancel');
 

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Mic, MicOff, Keyboard, Send, X } from 'lucide-react';
+import { Mic, MicOff, Keyboard, Send, X, RotateCcw, Square } from 'lucide-react';
 
 const SAMPLE_PHRASES = [
   '왼쪽 모유수유 시작해',
@@ -16,14 +16,63 @@ function getSpeechRecognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
-export default function VoiceOmnibar({ onSubmitText }) {
+export default function VoiceOmnibar({
+  onSubmitText,
+  activeTimer = null,
+  onQuickStopTimer = null,
+}) {
   const [mode, setMode] = useState('idle'); // 'idle' | 'listening' | 'text'
+  const [listeningPhase, setListeningPhase] = useState('starting'); // 'starting' | 'listening' | 'hearing' | 'no-match' | 'stalled'
   const [transcript, setTranscript] = useState('');
   const [textInput, setTextInput] = useState('');
   const [voiceError, setVoiceError] = useState('');
+
   const recognitionRef = useRef(null);
   const transcriptRef = useRef('');
   const inputRef = useRef(null);
+  const onSubmitTextRef = useRef(onSubmitText);
+  const sessionIdRef = useRef(0);
+  const submittedRef = useRef(false);
+  const stopFallbackTimerRef = useRef(null);
+  const startWatchdogRef = useRef(null);
+
+  useEffect(() => {
+    onSubmitTextRef.current = onSubmitText;
+  }, [onSubmitText]);
+
+  const clearTimers = () => {
+    if (stopFallbackTimerRef.current) {
+      window.clearTimeout(stopFallbackTimerRef.current);
+      stopFallbackTimerRef.current = null;
+    }
+    if (startWatchdogRef.current) {
+      window.clearTimeout(startWatchdogRef.current);
+      startWatchdogRef.current = null;
+    }
+  };
+
+  const cleanupRecognition = (action = 'abort') => {
+    clearTimers();
+    const current = recognitionRef.current;
+    if (!current) return;
+    recognitionRef.current = null;
+    try {
+      current.onstart = null;
+      current.onaudiostart = null;
+      current.onspeechstart = null;
+      current.onresult = null;
+      current.onnomatch = null;
+      current.onerror = null;
+      current.onend = null;
+      if (action === 'stop') {
+        current.stop();
+      } else {
+        current.abort();
+      }
+    } catch {
+      // ignore cleanup errors
+    }
+  };
 
   useEffect(() => {
     if (mode === 'text') {
@@ -35,32 +84,38 @@ export default function VoiceOmnibar({ onSubmitText }) {
 
   useEffect(() => {
     return () => {
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.abort();
-        } catch {
-          // ignore
-        }
-      }
+      sessionIdRef.current += 1;
+      cleanupRecognition('abort');
     };
   }, []);
 
-  const stopRecognition = () => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // ignore
-      }
-      recognitionRef.current = null;
+  const finalizeVoiceSession = (sessionId) => {
+    if (sessionId !== sessionIdRef.current || submittedRef.current) return;
+    submittedRef.current = true;
+    clearTimers();
+    recognitionRef.current = null;
+
+    const captured = transcriptRef.current.trim();
+    if (captured) {
+      transcriptRef.current = '';
+      setTranscript('');
+      setMode('idle');
+      onSubmitTextRef.current(captured, 'voice');
+    } else {
+      setListeningPhase('no-match');
     }
   };
 
   const handleStartVoice = () => {
     const SpeechRecognition = getSpeechRecognitionConstructor();
+    cleanupRecognition('abort');
+
+    sessionIdRef.current += 1;
+    const sessionId = sessionIdRef.current;
+    submittedRef.current = false;
+    transcriptRef.current = '';
     setVoiceError('');
     setTranscript('');
-    transcriptRef.current = '';
 
     if (!SpeechRecognition) {
       setVoiceError('이 브라우저는 음성 인식을 지원하지 않아 텍스트 입력으로 열었어요.');
@@ -75,75 +130,149 @@ export default function VoiceOmnibar({ onSubmitText }) {
       recognition.continuous = false;
       recognition.maxAlternatives = 1;
 
-      recognition.onstart = () => {
-        setMode('listening');
+      const markListeningReady = () => {
+        if (sessionId !== sessionIdRef.current) return;
+        if (startWatchdogRef.current) {
+          window.clearTimeout(startWatchdogRef.current);
+          startWatchdogRef.current = null;
+        }
+        setListeningPhase((prev) => (prev === 'hearing' ? 'hearing' : 'listening'));
+      };
+
+      recognition.onstart = markListeningReady;
+      recognition.onaudiostart = markListeningReady;
+
+      recognition.onspeechstart = () => {
+        if (sessionId !== sessionIdRef.current) return;
+        if (startWatchdogRef.current) {
+          window.clearTimeout(startWatchdogRef.current);
+          startWatchdogRef.current = null;
+        }
+        setListeningPhase('hearing');
       };
 
       recognition.onresult = (event) => {
-        let interim = '';
-        let finalText = '';
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
-          const piece = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            finalText += piece;
-          } else {
-            interim += piece;
-          }
+        if (sessionId !== sessionIdRef.current) return;
+        if (startWatchdogRef.current) {
+          window.clearTimeout(startWatchdogRef.current);
+          startWatchdogRef.current = null;
         }
-        const combined = (finalText || interim).trim();
-        transcriptRef.current = combined;
-        setTranscript(combined);
+        const pieces = [];
+        for (let i = 0; i < event.results.length; i += 1) {
+          const piece = (event.results[i]?.[0]?.transcript || '').trim();
+          if (piece) pieces.push(piece);
+        }
+        const combined = pieces.join(' ').trim();
+        if (combined) {
+          transcriptRef.current = combined;
+          setTranscript(combined);
+          setListeningPhase('hearing');
+        }
+      };
+
+      recognition.onnomatch = () => {
+        if (sessionId !== sessionIdRef.current) return;
+        if (!transcriptRef.current.trim()) {
+          setListeningPhase('no-match');
+        }
       };
 
       recognition.onerror = (event) => {
+        if (sessionId !== sessionIdRef.current) return;
+        clearTimers();
+        const errCode = event?.error || 'unknown';
+
+        // 이미 캡처된 텍스트가 있는 상태에서 aborted 등이 발생하면 그대로 제출
+        if ((errCode === 'aborted' || errCode === 'no-speech') && transcriptRef.current.trim()) {
+          finalizeVoiceSession(sessionId);
+          return;
+        }
+
+        // 음성 무감지: 시트를 닫지 않고 원탭 재시도 상태 유지
+        if (errCode === 'no-speech') {
+          recognitionRef.current = null;
+          submittedRef.current = true;
+          setListeningPhase('no-match');
+          return;
+        }
+
+        // iOS/모바일에서 audio-capture / aborted 발생 시 원탭 재시도 안내
+        if (errCode === 'aborted' || errCode === 'audio-capture') {
+          recognitionRef.current = null;
+          submittedRef.current = true;
+          setListeningPhase('stalled');
+          return;
+        }
+
         const msg =
-          event.error === 'not-allowed' || event.error === 'service-not-allowed'
-            ? '마이크 권한이 차단되어 있어요. 텍스트 입력을 이용해 주세요.'
-            : event.error === 'no-speech'
-            ? '음성이 들리지 않았어요. 다시 말씀하거나 입력해 주세요.'
-            : '음성 인식 중 문제가 생겼어요. 텍스트 입력으로 열었어요.';
-        setVoiceError(msg);
+          errCode === 'not-allowed' || errCode === 'service-not-allowed'
+            ? '마이크 권한이 차단되어 있어요. 브라우저 설정에서 마이크를 허용하거나 텍스트로 입력해 주세요.'
+            : errCode === 'network'
+            ? '네트워크 문제로 음성 인식이 끊겼어요. 다시 시도하거나 텍스트로 입력해 주세요.'
+            : `음성 인식 중 문제가 생겼어요 (${errCode}). 다시 말하거나 텍스트로 입력해 주세요.`;
         recognitionRef.current = null;
+        submittedRef.current = true;
+        setVoiceError(msg);
         setMode('text');
       };
 
       recognition.onend = () => {
-        recognitionRef.current = null;
-        const captured = transcriptRef.current.trim();
-        if (captured) {
-          onSubmitText(captured, 'voice');
-          setTranscript('');
-          transcriptRef.current = '';
-          setMode('idle');
-        } else {
-          setMode((prev) => (prev === 'listening' ? 'idle' : prev));
-        }
+        if (sessionId !== sessionIdRef.current) return;
+        finalizeVoiceSession(sessionId);
       };
 
       recognitionRef.current = recognition;
+      setListeningPhase('starting');
       setMode('listening');
       recognition.start();
+
+      // iOS Safari 2회차 연속 호출 시 onstart 없이 멈추는 WebKit 버그 감지 (2.6초)
+      startWatchdogRef.current = window.setTimeout(() => {
+        if (sessionId !== sessionIdRef.current || submittedRef.current) return;
+        if (!transcriptRef.current.trim()) {
+          cleanupRecognition('abort');
+          submittedRef.current = true;
+          setListeningPhase('stalled');
+        }
+      }, 2600);
     } catch {
-      setVoiceError('음성 인식을 시작하지 못했어요. 텍스트 입력으로 이용해 주세요.');
-      setMode('text');
+      cleanupRecognition('abort');
+      submittedRef.current = true;
+      setListeningPhase('stalled');
+      setMode('listening');
     }
   };
 
   const handleStopAndSubmitVoice = () => {
-    stopRecognition();
-  };
+    if (listeningPhase === 'no-match' || listeningPhase === 'stalled') {
+      handleStartVoice();
+      return;
+    }
 
-  const handleCancelListening = () => {
-    transcriptRef.current = '';
-    setTranscript('');
+    const currentSessionId = sessionIdRef.current;
     if (recognitionRef.current) {
       try {
-        recognitionRef.current.abort();
+        recognitionRef.current.stop();
       } catch {
         // ignore
       }
-      recognitionRef.current = null;
     }
+
+    // iOS/모바일 브라우저에서 stop() 호출 후 onend가 오지 않는 경우 안전 종료
+    if (stopFallbackTimerRef.current) {
+      window.clearTimeout(stopFallbackTimerRef.current);
+    }
+    stopFallbackTimerRef.current = window.setTimeout(() => {
+      finalizeVoiceSession(currentSessionId);
+    }, 700);
+  };
+
+  const handleCancelListening = () => {
+    sessionIdRef.current += 1;
+    submittedRef.current = true;
+    transcriptRef.current = '';
+    setTranscript('');
+    cleanupRecognition('abort');
     setMode('idle');
   };
 
@@ -151,26 +280,59 @@ export default function VoiceOmnibar({ onSubmitText }) {
     e.preventDefault();
     const cleaned = textInput.trim();
     if (!cleaned) return;
-    onSubmitText(cleaned, 'text');
+    onSubmitTextRef.current(cleaned, 'text');
     setTextInput('');
     setVoiceError('');
     setMode('idle');
   };
 
+  const isTimerLeft = activeTimer?.type === 'breast_left';
+  const phaseLabel =
+    listeningPhase === 'starting'
+      ? '마이크 연결 중...'
+      : listeningPhase === 'hearing'
+      ? '음성 인식 중...'
+      : listeningPhase === 'no-match'
+      ? '음성이 잘 들리지 않았어요'
+      : listeningPhase === 'stalled'
+      ? '마이크 응답이 지연됐어요'
+      : '듣고 있어요 · 지금 말씀하세요';
+
+  const isRetryNeeded = listeningPhase === 'no-match' || listeningPhase === 'stalled';
+
   return (
     <>
       {/* Listening Overlay Sheet */}
       {mode === 'listening' && (
-        <div className="fixed inset-0 z-40 bg-ink-900/35 backdrop-blur-[2px] flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-ink-900/35 backdrop-blur-[2px] flex items-end justify-center">
           <div className="w-full max-w-md bg-white dark:bg-[#241F1D] rounded-t-[32px] px-5 pt-5 pb-10 shadow-2xl animate-sheet-up">
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-xs font-bold text-peach-600 dark:text-peach-300 bg-peach-50 dark:bg-[#352623] px-3 py-1 rounded-full">
-                듣고 있어요 (ko-KR)
-              </span>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span
+                  className={`text-xs font-bold px-3 py-1 rounded-full ${
+                    isRetryNeeded
+                      ? 'text-butter-600 dark:text-butter-300 bg-butter-50 dark:bg-[#332C1E]'
+                      : 'text-peach-600 dark:text-peach-300 bg-peach-50 dark:bg-[#352623]'
+                  }`}
+                >
+                  {phaseLabel}
+                </span>
+                {activeTimer && (
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full ${
+                      isTimerLeft
+                        ? 'bg-peach-100/80 dark:bg-[#3F2925] text-peach-600 dark:text-peach-300'
+                        : 'bg-sky-100/80 dark:bg-[#1E2E3D] text-sky-600 dark:text-sky-300'
+                    }`}
+                  >
+                    {isTimerLeft ? '왼쪽 모유 측정 중' : '오른쪽 모유 측정 중'}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={handleCancelListening}
-                className="p-2 rounded-full text-ink-400 hover:bg-cream dark:hover:bg-[#322A27]"
+                className="p-2 rounded-full text-ink-400 hover:bg-cream dark:hover:bg-[#322A27] shrink-0"
                 aria-label="음성 입력 취소"
               >
                 <X className="w-5 h-5" />
@@ -179,33 +341,78 @@ export default function VoiceOmnibar({ onSubmitText }) {
 
             <div className="text-center py-4">
               <div className="relative inline-flex items-center justify-center mb-5">
-                <span className="absolute w-20 h-20 rounded-full bg-peach-400/40 animate-mic-ripple" />
-                <span className="absolute w-20 h-20 rounded-full bg-peach-400/30 animate-mic-ripple-delayed" />
+                {!isRetryNeeded && (
+                  <>
+                    <span className="absolute w-20 h-20 rounded-full bg-peach-400/40 animate-mic-ripple" />
+                    <span className="absolute w-20 h-20 rounded-full bg-peach-400/30 animate-mic-ripple-delayed" />
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={handleStopAndSubmitVoice}
-                  className="relative w-20 h-20 rounded-full bg-gradient-to-br from-peach-400 to-peach-600 text-white flex items-center justify-center shadow-lg active:scale-95 transition"
-                  aria-label="말하기 완료"
+                  className={`relative w-20 h-20 rounded-full text-white flex items-center justify-center shadow-lg active:scale-95 transition ${
+                    isRetryNeeded
+                      ? 'bg-gradient-to-br from-butter-400 to-peach-500'
+                      : 'bg-gradient-to-br from-peach-400 to-peach-600'
+                  }`}
+                  aria-label={isRetryNeeded ? '다시 말하기' : '말하기 완료'}
                 >
-                  <Mic className="w-8 h-8" />
+                  {isRetryNeeded ? <RotateCcw className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
                 </button>
               </div>
-              <p className="text-base font-bold text-ink-900 dark:text-[#F5ECE7] min-h-[28px]">
-                {transcript || '편하게 말씀해 주세요...'}
+              <p className="text-base font-bold text-ink-900 dark:text-[#F5ECE7] min-h-[28px] px-2">
+                {transcript
+                  ? transcript
+                  : listeningPhase === 'starting'
+                  ? '잠시만요, 마이크를 켜고 있어요...'
+                  : listeningPhase === 'stalled'
+                  ? '아이폰 마이크가 잠시 멈췄어요. 버튼을 눌러 다시 말해보세요.'
+                  : listeningPhase === 'no-match'
+                  ? '인식된 음성이 없어요. 버튼을 눌러 다시 말씀해 주세요.'
+                  : activeTimer
+                  ? '지금 말씀하세요! (예: "모유수유 끝났어")'
+                  : '편하게 말씀해 주세요...'}
               </p>
               <p className="text-[11px] text-ink-400 dark:text-[#8E7F79] mt-1.5">
-                예: &ldquo;왼쪽 모유 15분 먹었어&rdquo;, &ldquo;방금 응가했어&rdquo;
+                {activeTimer
+                  ? '예: "모유수유 끝났어", "다 먹었어", "오른쪽으로 바꿔"'
+                  : '예: "왼쪽 모유수유 시작해", "분유 120미리", "방금 응가했어"'}
               </p>
             </div>
 
-            <div className="flex gap-2 mt-2">
+            {activeTimer && onQuickStopTimer && (
               <button
                 type="button"
-                onClick={handleCancelListening}
-                className="flex-1 py-3 rounded-2xl bg-cream dark:bg-[#1C1817] border border-peach-100 dark:border-[#3D3330] text-sm font-bold text-ink-600 dark:text-[#C9BBB4]"
+                onClick={() => {
+                  handleCancelListening();
+                  onQuickStopTimer();
+                }}
+                className="w-full mb-2.5 py-3 rounded-2xl bg-gradient-to-r from-peach-500 to-peach-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
               >
-                취소
+                <Square className="w-3.5 h-3.5 fill-white" />
+                <span>{isTimerLeft ? '왼쪽 모유' : '오른쪽 모유'} 지금 종료·저장하기</span>
               </button>
+            )}
+
+            <div className="flex gap-2 mt-1">
+              {isRetryNeeded ? (
+                <button
+                  type="button"
+                  onClick={handleStartVoice}
+                  className="flex-1 py-3 rounded-2xl bg-peach-500 text-white text-sm font-bold flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition"
+                >
+                  <Mic className="w-4 h-4" />
+                  <span>다시 말하기</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCancelListening}
+                  className="flex-1 py-3 rounded-2xl bg-cream dark:bg-[#1C1817] border border-peach-100 dark:border-[#3D3330] text-sm font-bold text-ink-600 dark:text-[#C9BBB4]"
+                >
+                  취소
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -223,7 +430,7 @@ export default function VoiceOmnibar({ onSubmitText }) {
 
       {/* Text Quick Input Sheet */}
       {mode === 'text' && (
-        <div className="fixed inset-0 z-40 bg-ink-900/35 backdrop-blur-[2px] flex items-end justify-center">
+        <div className="fixed inset-0 z-50 bg-ink-900/35 backdrop-blur-[2px] flex items-end justify-center">
           <div className="w-full max-w-md bg-white dark:bg-[#241F1D] rounded-t-[32px] px-5 pt-4 pb-8 shadow-2xl animate-sheet-up">
             <div className="flex items-center justify-between mb-3">
               <span className="text-sm font-bold text-ink-900 dark:text-[#F5ECE7]">
@@ -243,9 +450,18 @@ export default function VoiceOmnibar({ onSubmitText }) {
             </div>
 
             {voiceError && (
-              <div className="mb-3 rounded-2xl bg-butter-50 dark:bg-[#332C1E] border border-butter-400/50 px-3.5 py-2 text-[11px] font-medium text-ink-600 dark:text-[#D9CCAD] flex items-center gap-2">
-                <MicOff className="w-4 h-4 text-butter-600 shrink-0" />
-                <span>{voiceError}</span>
+              <div className="mb-3 rounded-2xl bg-butter-50 dark:bg-[#332C1E] border border-butter-400/50 px-3.5 py-2.5 text-[11px] font-medium text-ink-600 dark:text-[#D9CCAD] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <MicOff className="w-4 h-4 text-butter-600 shrink-0" />
+                  <span className="leading-snug">{voiceError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleStartVoice}
+                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#2A2422] border border-butter-400/50 text-[11px] font-bold text-peach-600 dark:text-peach-300 active:scale-95 transition"
+                >
+                  다시 말하기
+                </button>
               </div>
             )}
 
@@ -255,7 +471,7 @@ export default function VoiceOmnibar({ onSubmitText }) {
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder="예: 왼쪽 모유 15분 먹었어"
+                placeholder={activeTimer ? '예: 모유수유 끝났어 (키보드 마이크도 가능)' : '예: 왼쪽 모유 15분 먹었어'}
                 className="flex-1 rounded-2xl border border-peach-200 dark:border-[#4A3B36] bg-cream dark:bg-[#1C1817] px-4 py-3 text-sm text-ink-900 dark:text-[#F5ECE7] placeholder:text-ink-400 focus:outline-none focus:ring-2 focus:ring-peach-400"
               />
               <button
@@ -277,7 +493,7 @@ export default function VoiceOmnibar({ onSubmitText }) {
                     key={phrase}
                     type="button"
                     onClick={() => {
-                      onSubmitText(phrase, 'text');
+                      onSubmitTextRef.current(phrase, 'text');
                       setVoiceError('');
                       setMode('idle');
                     }}
@@ -293,7 +509,7 @@ export default function VoiceOmnibar({ onSubmitText }) {
       )}
 
       {/* Persistent Floating Center Mic Button + Compact Text Pill */}
-      <div className="fixed bottom-[78px] left-1/2 -translate-x-1/2 z-30 w-full max-w-md pointer-events-none px-4">
+      <div className="fixed bottom-[calc(78px+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 z-[35] w-full max-w-md pointer-events-none px-4">
         <div className="relative flex items-center justify-center">
           <button
             type="button"

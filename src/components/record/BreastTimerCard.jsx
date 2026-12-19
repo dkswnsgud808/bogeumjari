@@ -15,6 +15,7 @@ export default function BreastTimerCard({
 
   useEffect(() => {
     if (!isRunning) return undefined;
+    setTick(Date.now());
     const id = window.setInterval(() => setTick(Date.now()), 500);
     return () => window.clearInterval(id);
   }, [isRunning]);

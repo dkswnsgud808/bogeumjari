@@ -427,10 +427,24 @@ export function parseNaturalInput(rawText, context = {}) {
   const hasTimerWord = /타이머/.test(text);
   const hasActiveTimer = Boolean(context.hasActiveTimer);
 
-  // 0. 음성 모유 타이머 제어 (시작 / 종료 / 취소)
+  // 0. 음성 모유 타이머 제어 (시작 / 전환 / 종료 / 취소)
   if (duration === null && volumeMl === null && !hasFormulaKeyword) {
-    // 0-1. 타이머 취소
-    if ((hasBreastKeyword || hasLeft || hasRight || hasTimerWord || hasActiveTimer) && /(타이머\s*)?(취소|삭제|없애)/.test(text) && (hasBreastKeyword || hasTimerWord || hasActiveTimer)) {
+    const cleanedForTimer = text.replace(/[.!?~,\s]+$/g, '').trim();
+    const hasStopAction =
+      /(끝|끈났|종료|완료|멈춰|멈처|중지|중단|정지|그만|다\s*먹|다\s*했|마쳤|마침|마무리|스톱|스탑|꺼|끄)/.test(
+        cleanedForTimer
+      );
+    const hasTimerSubject =
+      hasBreastKeyword || hasLeft || hasRight || hasTimerWord || /수유|측정/.test(cleanedForTimer);
+
+    // 0-1. 타이머 취소 (일정 취소 등과 섞이지 않도록 명확한 조건만 허용)
+    const isExplicitTimerCancel =
+      (hasBreastKeyword || hasTimerWord) && /(취소|삭제|없애|리셋|초기화)/.test(cleanedForTimer);
+    const isStandaloneTimerCancel =
+      hasActiveTimer &&
+      /^(?:타이머\s*)?(?:취소|취소해|취소해\s*줘|삭제|없애|초기화|리셋)$/.test(cleanedForTimer);
+
+    if (isExplicitTimerCancel || isStandaloneTimerCancel) {
       return {
         intent: 'timer_cancel',
         confidence: 0.94,
@@ -440,8 +454,38 @@ export function parseNaturalInput(rawText, context = {}) {
       };
     }
 
-    // 0-2. 타이머 시작 ("왼쪽 모유수유 시작해", "오른쪽 모유 시작", "직수 타이머 켜줘")
-    if ((hasBreastKeyword || hasLeft || hasRight || hasTimerWord) && /(시작|켜|틀어|재\s*줘|재\b|측정|스타트)/.test(text)) {
+    // 0-2. 타이머 방향 전환 ("반대쪽", "오른쪽으로 바꿔")
+    if (hasActiveTimer && /반대쪽|반대편|다른\s*쪽/.test(cleanedForTimer)) {
+      return {
+        intent: 'timer_switch',
+        confidence: 0.95,
+        rawText: text,
+        summary: '반대쪽 모유 타이머로 전환할게요',
+        data: { type: 'toggle' },
+      };
+    }
+    if (
+      (hasLeft || hasRight) &&
+      /(바꿔|바꾸|전환|변경|넘어가|갈아타)/.test(cleanedForTimer) &&
+      (hasActiveTimer || hasBreastKeyword || hasTimerWord)
+    ) {
+      const targetSide = hasRight && !hasLeft ? 'breast_right' : 'breast_left';
+      const targetLabel = targetSide === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+      return {
+        intent: 'timer_switch',
+        confidence: 0.95,
+        rawText: text,
+        summary: `${targetLabel} 타이머로 전환할게요`,
+        data: { type: targetSide },
+      };
+    }
+
+    // 0-3. 타이머 시작 ("왼쪽 모유수유 시작해", "오른쪽 모유 시작", "직수 타이머 켜줘")
+    if (
+      !hasStopAction &&
+      (hasBreastKeyword || hasLeft || hasRight || hasTimerWord) &&
+      /(시작|켜|틀어|재\s*줘|재\b|측정|스타트)/.test(cleanedForTimer)
+    ) {
       const side = hasRight && !hasLeft ? 'breast_right' : 'breast_left';
       const sideLabel = side === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
       return {
@@ -453,14 +497,12 @@ export function parseNaturalInput(rawText, context = {}) {
       };
     }
 
-    // 0-3. 타이머 종료 및 자동 기록 ("모유수유 끝났어", "수유 종료", 또는 타이머 실행 중 "끝났어" / "다 먹었어")
-    const isStopWithKeyword =
-      (hasBreastKeyword || hasLeft || hasRight || hasTimerWord || /수유/.test(text)) &&
-      /(끝|종료|완료|멈춰|중지|그만|다\s*먹|마쳤|마침|스톱|스탑)/.test(text);
+    // 0-4. 타이머 종료 및 자동 기록 ("모유수유 끝났어", "측정 종료", 또는 타이머 실행 중 "방금 끝났어" / "그만해")
+    const isStopWithKeyword = hasTimerSubject && hasStopAction;
     const isStandaloneStop =
       hasActiveTimer &&
-      /^(?:끝났어|끝났어요|끝|다\s*먹었어|다\s*먹었어요|다\s*먹임|종료|종료해|멈춰|멈춰\s*줘|그만|완료|스톱|스탑|저장해|기록해)\.?$/.test(
-        text
+      /^(?:(?:아기|애기|이제|방금|지금|다|좀|빨리)\s*)*(?:끝났어|끝났어요|끝났다|끝났습니다|끝냈어|끝냈어요|끝내|끝내\s*줘|끝낼게|끝|끈났어|끈났어요|다\s*먹었어|다\s*먹었어요|다\s*먹었다|다\s*먹임|다\s*먹음|다\s*했어|다\s*했어요|종료|종료해|종료해\s*줘|멈춰|멈춰\s*줘|멈처|중지|중지해|중단|정지|그만|그만해|그만해\s*줘|그만할게|그만하자|완료|스톱|스탑|꺼|꺼\s*줘|저장|저장해|저장해\s*줘|기록|기록해|기록해\s*줘|마쳤어|마쳤어요|마무리|마무리해)$/.test(
+        cleanedForTimer
       );
 
     if (isStopWithKeyword || isStandaloneStop) {

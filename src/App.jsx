@@ -496,9 +496,28 @@ export default function App() {
     );
   };
 
-  const handleStartBreastTimer = (type) => {
-    const sideLabel = type === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
-    if (currentBabyTimer && currentBabyTimer.type === type && !currentBabyTimer.pausedAt) {
+  const handleStartBreastTimer = (type, source = 'voice') => {
+    const resolvedType =
+      type === 'toggle'
+        ? currentBabyTimer
+          ? currentBabyTimer.type === 'breast_left'
+            ? 'breast_right'
+            : 'breast_left'
+          : null
+        : type;
+
+    if (!resolvedType) {
+      showToast({
+        kind: 'warning',
+        title: '타이머 없음',
+        summary: "실행 중인 모유 타이머가 없어요. '왼쪽 모유수유 시작해'라고 먼저 말씀해 주세요.",
+        durationMs: 3500,
+      });
+      return;
+    }
+
+    const sideLabel = resolvedType === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+    if (currentBabyTimer && currentBabyTimer.type === resolvedType && !currentBabyTimer.pausedAt) {
       showToast({
         kind: 'info',
         title: `${sideLabel} 측정 중`,
@@ -507,10 +526,49 @@ export default function App() {
       });
       return;
     }
+
     const nowIso = new Date().toISOString();
+
+    // 반대쪽 모유로 전환할 때는 기존 측정 시간을 자동 저장하고 새 방향 타이머를 즉시 시작
+    if (currentBabyTimer && currentBabyTimer.type !== resolvedType) {
+      const prevElapsedSeconds = Math.floor(getTimerElapsedMs(currentBabyTimer) / 1000);
+      const prevDurationMinutes = Math.max(1, Math.round(prevElapsedSeconds / 60));
+      const prevType = currentBabyTimer.type;
+      const prevLabel = prevType === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+      const { state, record } = storage.addFeeding({
+        type: prevType,
+        startedAt: currentBabyTimer.startedAt,
+        endedAt: nowIso,
+        durationMinutes: prevDurationMinutes,
+        source,
+        memo: '',
+        babyId: activeBaby?.id,
+      });
+      if (!isFirebaseMode && state) setAppState(state);
+      handleSaveTimer({
+        babyId: activeBaby?.id,
+        type: resolvedType,
+        startedAt: nowIso,
+        resumedAt: nowIso,
+        pausedAt: null,
+        accumulatedMs: 0,
+      });
+      showToast({
+        title: `${prevLabel} ${prevDurationMinutes}분 저장 · ${sideLabel} 시작`,
+        summary: "계속 측정 중이에요. 끝나면 '모유수유 끝났어'라고 말씀해 주세요!",
+        intent: 'feeding',
+        recordId: record.id,
+        record,
+        canEdit: true,
+        canUndo: true,
+        durationMs: 3500,
+      });
+      return;
+    }
+
     handleSaveTimer({
       babyId: activeBaby?.id,
-      type,
+      type: resolvedType,
       startedAt: nowIso,
       resumedAt: nowIso,
       pausedAt: null,
@@ -586,8 +644,8 @@ export default function App() {
       return;
     }
 
-    if (parsed.intent === 'timer_start') {
-      handleStartBreastTimer(parsed.data.type);
+    if (parsed.intent === 'timer_start' || parsed.intent === 'timer_switch') {
+      handleStartBreastTimer(parsed.data.type, source);
       return;
     }
     if (parsed.intent === 'timer_stop') {
@@ -882,7 +940,11 @@ export default function App() {
           onDismiss={dismissToast}
         />
 
-        <VoiceOmnibar onSubmitText={handleOmnibarSubmit} />
+        <VoiceOmnibar
+          activeTimer={currentBabyTimer}
+          onQuickStopTimer={() => handleStopAndSaveBreastTimer('voice')}
+          onSubmitText={handleOmnibarSubmit}
+        />
 
         <BottomNav activeTab={activeTab} onChangeTab={setActiveTab} />
 
