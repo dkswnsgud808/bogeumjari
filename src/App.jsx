@@ -16,6 +16,7 @@ import { parseNaturalInput } from './services/voiceParser.js';
 import { toLocalDateString } from './utils/dateUtils.js';
 import { createId } from './utils/idUtils.js';
 import { useTheme } from './hooks/useTheme.js';
+import { usePwaInstall } from './hooks/usePwaInstall.js';
 import LoginView from './components/auth/LoginView.jsx';
 import FamilyEntryView from './components/auth/FamilyEntryView.jsx';
 import OnboardingView from './components/onboarding/OnboardingView.jsx';
@@ -33,6 +34,7 @@ import SettingsModal from './components/settings/SettingsModal.jsx';
 
 export default function App() {
   const { isDark, setTheme, toggleTheme } = useTheme();
+  const pwaInstall = usePwaInstall();
   const firebaseReady = useMemo(() => isFirebaseConfigured(), []);
 
   // Auth & Family Routing State
@@ -530,6 +532,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onGoogleLogin={signInWithGoogle}
         onContinueLocal={() => setLocalFallbackActive(true)}
+        pwaInstall={pwaInstall}
       />
     );
   }
@@ -600,6 +603,7 @@ export default function App() {
               feedings={babyFeedings}
               diapers={babyDiapers}
               milestones={babyMilestones}
+              pwaInstall={pwaInstall}
               onGoRecord={() => setActiveTab('record')}
               onOpenBabySettings={() => handleOpenSettings('babies')}
               onAddMilestone={handleAddMilestone}
@@ -670,6 +674,7 @@ export default function App() {
           state={appState}
           isDark={isDark}
           onSetTheme={setTheme}
+          pwaInstall={pwaInstall}
           isFirebaseMode={isFirebaseMode}
           authUser={authUser}
           onClose={() => setSettingsOpen(false)}

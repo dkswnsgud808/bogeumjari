@@ -18,7 +18,10 @@ import {
   RefreshCw,
   KeyRound,
   LogOut,
+  Smartphone,
+  Download as DownloadIcon,
 } from 'lucide-react';
+import { InstallGuideModal } from '../pwa/InstallShortcutBanner.jsx';
 import { PRESET_MEMBER_COLORS } from '../../services/storageService.js';
 import {
   buildInviteShareUrl,
@@ -33,6 +36,7 @@ export default function SettingsModal({
   state,
   isDark,
   onSetTheme,
+  pwaInstall,
   isFirebaseMode,
   authUser,
   onClose,
@@ -80,6 +84,7 @@ export default function SettingsModal({
   const [editingMemberColor, setEditingMemberColor] = useState(PRESET_MEMBER_COLORS[0]);
 
   const [feedback, setFeedback] = useState('');
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   React.useEffect(() => {
@@ -306,6 +311,53 @@ export default function SettingsModal({
                     <span>다크 모드</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Home Screen Shortcut / PWA Install Card */}
+              <div className="bg-white dark:bg-[#241F1D] rounded-3xl p-4 border border-peach-100/80 dark:border-[#3A312E] shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-peach-500" />
+                    <h3 className="text-sm font-bold text-ink-900 dark:text-[#F5ECE7]">
+                      홈 화면에 바로가기 만들기
+                    </h3>
+                  </div>
+                  {pwaInstall?.isStandalone && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sage-50 dark:bg-[#1C2C25] text-sage-600 dark:text-sage-400">
+                      설치됨
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-ink-400 dark:text-[#9D8E87] leading-relaxed">
+                  {pwaInstall?.isStandalone
+                    ? '이미 앱 화면(바로가기)으로 실행 중이에요!'
+                    : '핸드폰 홈 화면에 보금자리 아이콘을 추가해 앱처럼 전체 화면으로 빠르게 열어보세요.'}
+                </p>
+                {!pwaInstall?.isStandalone && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (pwaInstall?.canPromptInstall) {
+                        const res = await pwaInstall.promptInstall();
+                        if (res?.outcome === 'accepted') {
+                          showTempFeedback('홈 화면 바로가기가 추가되었어요!');
+                        } else if (res?.outcome === 'unavailable') {
+                          setInstallGuideOpen(true);
+                        }
+                      } else {
+                        setInstallGuideOpen(true);
+                      }
+                    }}
+                    className="w-full py-2.5 rounded-2xl bg-peach-50 dark:bg-[#352623] border border-peach-200 dark:border-[#533832] text-peach-600 dark:text-peach-300 text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <DownloadIcon className="w-3.5 h-3.5" />
+                    <span>
+                      {pwaInstall?.canPromptInstall
+                        ? '지금 바로가기 추가하기'
+                        : '크롬 / 사파리 추가 방법 보기'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* [배우자 초대하기] */}
@@ -891,6 +943,11 @@ export default function SettingsModal({
           )}
         </div>
       </div>
+      <InstallGuideModal
+        open={installGuideOpen}
+        platform={pwaInstall?.platform}
+        onClose={() => setInstallGuideOpen(false)}
+      />
     </div>
   );
 }

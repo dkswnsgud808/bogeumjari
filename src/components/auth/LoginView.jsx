@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Home, Sun, Moon, ShieldCheck, Users, Sparkles, AlertCircle } from 'lucide-react';
+import InstallShortcutBanner from '../pwa/InstallShortcutBanner.jsx';
 
 export default function LoginView({
   firebaseReady,
@@ -8,6 +9,7 @@ export default function LoginView({
   onToggleTheme,
   onGoogleLogin,
   onContinueLocal,
+  pwaInstall,
 }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -100,6 +102,15 @@ export default function LoginView({
 
         {/* Bottom Actions */}
         <div className="space-y-3">
+          {pwaInstall && !pwaInstall.isStandalone && (
+            <InstallShortcutBanner
+              canPromptInstall={pwaInstall.canPromptInstall}
+              platform={pwaInstall.platform}
+              onPromptInstall={pwaInstall.promptInstall}
+              compact
+            />
+          )}
+
           {!firebaseReady && (
             <div className="rounded-2xl bg-butter-50 dark:bg-[#2E281C] border border-butter-400/50 px-3.5 py-2.5 flex items-start gap-2 text-left">
               <AlertCircle className="w-4 h-4 text-butter-600 dark:text-butter-400 shrink-0 mt-0.5" />

@@ -20,6 +20,7 @@ import {
   toLocalDateString,
 } from '../../utils/dateUtils.js';
 import MilestoneSection from './MilestoneSection.jsx';
+import InstallShortcutBanner from '../pwa/InstallShortcutBanner.jsx';
 
 function getFeedingLabel(feeding) {
   if (!feeding) return '';
@@ -39,6 +40,7 @@ export default function HomeTab({
   feedings,
   diapers,
   milestones,
+  pwaInstall,
   onGoRecord,
   onOpenBabySettings,
   onAddMilestone,
@@ -174,6 +176,16 @@ export default function HomeTab({
           )}
         </div>
       </button>
+
+      {/* Install Home-Screen Shortcut Banner (dismissible) */}
+      {pwaInstall?.shouldShowBanner && (
+        <InstallShortcutBanner
+          canPromptInstall={pwaInstall.canPromptInstall}
+          platform={pwaInstall.platform}
+          onPromptInstall={pwaInstall.promptInstall}
+          onDismiss={pwaInstall.dismissBanner}
+        />
+      )}
 
       {/* Summary Bento Grid */}
       <div className="grid grid-cols-2 gap-3">
