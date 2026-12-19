@@ -13,7 +13,7 @@ export default function HealthTab({
   onToggleVaccination,
 }) {
   const [subTab, setSubTab] = useState('vaccine'); // 'vaccine' | 'checkup'
-  const [filter, setFilter] = useState('all'); // 'all' | 'pending' | 'done'
+  const [filter, setFilter] = useState('pending'); // 'pending' | 'done' | 'all'
 
   const recordMap = useMemo(() => {
     const map = new Map();
@@ -116,9 +116,9 @@ export default function HealthTab({
         {/* Status Filter */}
         <div className="flex gap-1.5 mt-3">
           {[
-            { id: 'all', label: '전체' },
             { id: 'pending', label: '남은 항목' },
             { id: 'done', label: '완료' },
+            { id: 'all', label: '전체' },
           ].map((opt) => (
             <button
               key={opt.id}

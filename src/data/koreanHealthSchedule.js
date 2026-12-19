@@ -19,6 +19,7 @@ export const VACCINATIONS_DATA = [
   { id: 'vac_hib_2', category: '뇌수막염', name: 'Hib 2차', timingLabel: '생후 4개월', startMonths: 4, endMonths: 5 },
   { id: 'vac_pcv_2', category: '폐렴구균', name: 'PCV 2차', timingLabel: '생후 4개월', startMonths: 4, endMonths: 5 },
   { id: 'vac_rv_2', category: '로타', name: '로타바이러스 2차', timingLabel: '생후 4개월', startMonths: 4, endMonths: 5 },
+  { id: 'vac_mcv_1', category: '기타접종', name: '수막구균 (MCV) 1차 (기타)', timingLabel: '선택접종', startMonths: 2, endMonths: 6 },
   { id: 'vac_hepb_3', category: 'B형간염', name: 'B형간염 3차', timingLabel: '생후 6개월', startMonths: 6, endMonths: 7 },
   { id: 'vac_dtap_3', category: 'DTaP', name: 'DTaP 3차', timingLabel: '생후 6개월', startMonths: 6, endMonths: 7 },
   { id: 'vac_ipv_3', category: '폴리오', name: 'IPV (폴리오) 3차', timingLabel: '생후 6개월', startMonths: 6, endMonths: 7 },
