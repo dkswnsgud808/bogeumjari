@@ -36,7 +36,7 @@ npm.cmd run build
 
 1. [Firebase 콘솔](https://console.firebase.google.com/)에서 프로젝트 생성 후 **웹 앱(`</>`)** 등록
 2. `.env.example`을 복사해 `.env` 파일을 만들고 6개 환경변수(`VITE_FIREBASE_*`) 입력
-3. **Authentication** → Google 로그인 활성화, **Settings > 승인된 도메인**에 `JoonTube82.github.io` 추가
+3. **Authentication** → Google 로그인 활성화, **Settings > 승인된 도메인**에 `dkswnsgud808.github.io` 추가
 4. **Firestore Database** 생성(`asia-northeast3` 권장) 후 `firestore.rules` 붙여넣고 게시
 5. **Storage** 생성 후 `storage.rules` 붙여넣고 게시
 
