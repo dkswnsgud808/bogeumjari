@@ -214,6 +214,16 @@ export default function TimelineList({
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sage-50 dark:bg-[#1C2C25] text-sage-600 dark:text-sage-400">
                           {d.condition || '보통'}
                         </span>
+                        {d.amount === '많음' && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-peach-50 dark:bg-[#382623] text-peach-600 dark:text-peach-300">
+                            양 많음
+                          </span>
+                        )}
+                        {d.amount === '적음' && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-50 dark:bg-[#1E2E3D] text-sky-600 dark:text-sky-300">
+                            양 적음
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap mt-1">
                         <span className="text-[11px] font-medium text-ink-400 dark:text-[#8E7F79]">

@@ -7,6 +7,11 @@ import TimelineList from './TimelineList.jsx';
 const FORMULA_PRESETS = [60, 80, 100, 120, 140, 160, 180, 200];
 const DURATION_PRESETS = [5, 10, 15, 20];
 const POOP_CONDITIONS = ['보통', '황금변', '묽음', '단단함', '녹변'];
+const POOP_AMOUNTS = [
+  { value: '적음', label: '양 적음' },
+  { value: '보통', label: '보통' },
+  { value: '많음', label: '양 많음' },
+];
 
 export default function RecordTab({
   activeBabyId,
@@ -37,6 +42,7 @@ export default function RecordTab({
 
   // Diaper state
   const [poopCondition, setPoopCondition] = useState('보통');
+  const [poopAmount, setPoopAmount] = useState('보통');
   const [poopTime, setPoopTime] = useState(() => toLocalDateTimeInput());
   const [poopMemo, setPoopMemo] = useState('');
 
@@ -72,6 +78,7 @@ export default function RecordTab({
     onAddDiaper({
       type: 'poop',
       condition: poopCondition,
+      amount: poopAmount,
       recordedAt: fromLocalDateTimeInput(poopTime),
       memo: poopMemo,
       source: 'manual',
@@ -84,6 +91,7 @@ export default function RecordTab({
     onAddDiaper({
       type: 'poop',
       condition: poopCondition,
+      amount: poopAmount,
       recordedAt: new Date().toISOString(),
       memo: poopMemo,
       source: 'manual',
@@ -328,6 +336,37 @@ export default function RecordTab({
 
             <div>
               <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1.5">
+                양 선택
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {POOP_AMOUNTS.map((opt) => {
+                  const selected = poopAmount === opt.value;
+                  const activeStyle =
+                    opt.value === '많음'
+                      ? 'bg-peach-50 dark:bg-[#382623] border-peach-400 text-peach-600 dark:text-peach-300'
+                      : opt.value === '적음'
+                      ? 'bg-sky-50 dark:bg-[#1E2E3D] border-sky-400 text-sky-600 dark:text-sky-300'
+                      : 'bg-sage-50 dark:bg-[#1C2C25] border-sage-400 text-sage-600 dark:text-sage-400';
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setPoopAmount(opt.value)}
+                      className={`py-2 rounded-2xl text-xs font-bold border transition ${
+                        selected
+                          ? `${activeStyle} shadow-sm`
+                          : 'bg-cream dark:bg-[#1C1817] border-peach-100/70 dark:border-[#3D3330] text-ink-600 dark:text-[#B5A59E]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1.5">
                 상태 선택
               </label>
               <div className="flex flex-wrap gap-1.5">
@@ -364,7 +403,7 @@ export default function RecordTab({
               type="text"
               value={poopMemo}
               onChange={(e) => setPoopMemo(e.target.value)}
-              placeholder="상태 메모 (예: 양 많음)"
+              placeholder="상태 메모 (예: 옷에 살짝 묻음)"
               className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3.5 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7] placeholder:text-ink-400 focus:outline-none focus:ring-2 focus:ring-sage-400"
             />
 

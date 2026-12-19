@@ -113,7 +113,9 @@ export default function HomeTab({
         id: d.id,
         kind: 'diaper',
         timestamp: d.recordedAt,
-        title: `응가 (${d.condition || '보통'})`,
+        title: `응가 (${d.condition || '보통'}${
+          d.amount === '많음' ? ' · 양 많음' : d.amount === '적음' ? ' · 양 적음' : ''
+        })`,
         author: d.author,
       })),
     ];

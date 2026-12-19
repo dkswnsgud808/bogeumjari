@@ -272,15 +272,23 @@ export function parseNaturalInput(rawText, context = {}) {
         break;
       }
     }
+    let amount = '보통';
+    if (/양\s*많|많이|듬뿍|폭탄|한가득|대량/.test(text)) {
+      amount = '많음';
+    } else if (/양\s*적|조금|살짝|소량|쬐끔|찔끔/.test(text)) {
+      amount = '적음';
+    }
     const recordedAt = combineTimestamp();
+    const amountLabel = amount === '많음' ? ' · 양 많음' : amount === '적음' ? ' · 양 적음' : '';
     return {
       intent: 'diaper',
       confidence: 0.95,
       rawText: text,
-      summary: `응가 (${condition}) · ${formatTimeKorean(recordedAt)}`,
+      summary: `응가 (${condition}${amountLabel}) · ${formatTimeKorean(recordedAt)}`,
       data: {
         type: 'poop',
         condition,
+        amount,
         recordedAt,
         memo: '',
         source: 'voice',

@@ -382,6 +382,23 @@ export default function SettingsModal({
 
                 {isFirebaseMode ? (
                   <>
+                    <div className="rounded-2xl bg-sage-50/70 dark:bg-[#1B2A23] border border-sage-200 dark:border-[#2F4A3E] px-3.5 py-2.5">
+                      <p className="text-[11px] font-bold text-sage-600 dark:text-sage-400">
+                        현재 가족: {state.family?.name || '보금자리'}
+                      </p>
+                      <p className="text-[11px] text-ink-600 dark:text-[#BDD0C6] mt-0.5">
+                        실시간 연결된 계정{' '}
+                        <strong>
+                          {state.members.filter((m) => m.isAuthMember).length}명
+                        </strong>
+                        :{' '}
+                        {state.members
+                          .filter((m) => m.isAuthMember)
+                          .map((m) => m.name)
+                          .join(', ') || '확인 중'}
+                      </p>
+                    </div>
+
                     <p className="text-[11px] text-ink-400 dark:text-[#9D8E87] leading-relaxed">
                       6자리 초대 코드를 발급해 배우자에게 공유하세요.
                       코드는 <strong className="font-semibold">24시간 유효</strong>하며 재발급 시 기존 코드는 삭제됩니다.

@@ -133,13 +133,36 @@ export default function App() {
         });
         if (snap.initialLoaded) setCloudLoading(false);
       },
-      () => {
+      (err) => {
         setCloudLoading(false);
+        setToast({
+          id: createId('toast'),
+          kind: 'warning',
+          title: '실시간 동기화 오류',
+          summary: err?.message || '데이터를 불러오지 못했어요. 새로고침해 주세요.',
+          durationMs: 5000,
+        });
       }
     );
 
     return () => unsub();
   }, [isFirebaseMode, userProfile?.familyId, userProfile?.role, authUser?.uid, authUser?.displayName]);
+
+  // Surface any Firestore write error visibly instead of failing silently
+  useEffect(() => {
+    storage.setStorageErrorHandler((actionLabel, err) => {
+      setToast({
+        id: createId('toast'),
+        kind: 'warning',
+        title: `${actionLabel} 실패`,
+        summary: err?.code === 'permission-denied'
+          ? '권한이 없어 저장되지 않았어요. 가족 연결 상태를 확인해 주세요.'
+          : err?.message || '클라우드 저장 중 문제가 발생했어요.',
+        durationMs: 5000,
+      });
+    });
+    return () => storage.setStorageErrorHandler(null);
+  }, []);
 
   // Keep storage context synced with active baby & author
   const activeBaby = useMemo(
@@ -165,18 +188,19 @@ export default function App() {
     }
   }, [isFirebaseMode, userProfile?.familyId, userProfile?.role, authUser?.uid, activeBaby?.id, activeAuthor?.id, activeAuthor?.name]);
 
-  // Per-baby slices
+  // Per-baby slices (아기가 1명일 때는 babyId가 누락된 기존 기록도 안전하게 표시)
+  const isSingleBaby = appState.babies.length <= 1;
   const babyFeedings = useMemo(
-    () => appState.feedings.filter((f) => f.babyId === activeBaby?.id),
-    [appState.feedings, activeBaby?.id]
+    () => appState.feedings.filter((f) => f.babyId === activeBaby?.id || (isSingleBaby && !f.babyId)),
+    [appState.feedings, activeBaby?.id, isSingleBaby]
   );
   const babyDiapers = useMemo(
-    () => appState.diapers.filter((d) => d.babyId === activeBaby?.id),
-    [appState.diapers, activeBaby?.id]
+    () => appState.diapers.filter((d) => d.babyId === activeBaby?.id || (isSingleBaby && !d.babyId)),
+    [appState.diapers, activeBaby?.id, isSingleBaby]
   );
   const babyMilestones = useMemo(
-    () => appState.milestones.filter((m) => m.babyId === activeBaby?.id),
-    [appState.milestones, activeBaby?.id]
+    () => appState.milestones.filter((m) => m.babyId === activeBaby?.id || (isSingleBaby && !m.babyId)),
+    [appState.milestones, activeBaby?.id, isSingleBaby]
   );
   const babyAlbums = useMemo(
     () => appState.albums.filter((a) => !a.babyId || a.babyId === activeBaby?.id),
@@ -311,7 +335,7 @@ export default function App() {
 
   /* ---- CRUD Handlers ---- */
   const handleAddFeeding = (input) => {
-    const { state, record } = storage.addFeeding(input);
+    const { state, record } = storage.addFeeding({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
     const label =
       record.type === 'formula'
@@ -331,11 +355,13 @@ export default function App() {
   };
 
   const handleAddDiaper = (input) => {
-    const { state, record } = storage.addDiaper(input);
+    const { state, record } = storage.addDiaper({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
+    const amountText =
+      record.amount === '많음' ? ' · 양 많음' : record.amount === '적음' ? ' · 양 적음' : '';
     showToast({
       title: '배변을 기록했어요',
-      summary: `응가 (${record.condition || '보통'})`,
+      summary: `응가 (${record.condition || '보통'}${amountText})`,
       intent: 'diaper',
       recordId: record.id,
       record,
@@ -345,7 +371,7 @@ export default function App() {
   };
 
   const handleAddMilestone = (input) => {
-    const { state, record } = storage.addMilestone(input);
+    const { state, record } = storage.addMilestone({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
     showToast({
       title: '마일스톤을 저장했어요',
@@ -359,7 +385,10 @@ export default function App() {
   };
 
   const handleAddCalendarEvent = (input) => {
-    const { state, record } = storage.addCalendarEvent(input, appState.members);
+    const { state, record } = storage.addCalendarEvent(
+      { ...input, babyId: input.babyId || activeBaby?.id },
+      appState.members
+    );
     if (!isFirebaseMode && state) setAppState(state);
     showToast({
       title: '가족 일정을 저장했어요',
@@ -470,7 +499,7 @@ export default function App() {
       return;
     }
 
-    const payload = { ...parsed.data, source };
+    const payload = { ...parsed.data, source, babyId: activeBaby?.id };
     let result;
     if (parsed.intent === 'feeding') result = storage.addFeeding(payload);
     else if (parsed.intent === 'diaper') result = storage.addDiaper(payload);
@@ -609,6 +638,59 @@ export default function App() {
         />
 
         <main className="flex-1 px-4 pt-4 pb-44 overflow-x-hidden">
+          {/* 이미 다른 가족으로 로그인한 상태에서 초대 링크(?invite=CODE)로 접속한 경우 */}
+          {isFirebaseMode &&
+            pendingInviteCode &&
+            pendingInviteCode !== appState.family?.activeInviteCode && (
+              <div className="mb-4 rounded-2xl bg-sky-50 dark:bg-[#1E2E3D] border border-sky-200 dark:border-[#34506A] p-3.5 shadow-sm">
+                <p className="text-xs font-bold text-sky-700 dark:text-sky-300">
+                  초대 코드 <span className="font-mono tracking-wider">{pendingInviteCode}</span> 링크로 접속했어요!
+                </p>
+                <p className="text-[11px] text-ink-600 dark:text-[#BDD0E2] mt-0.5 leading-relaxed">
+                  현재 가족({appState.family?.name})에서 배우자의 가족 공간으로 합류할까요?
+                </p>
+                <div className="flex gap-2 mt-2.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await handleJoinCloudFamily({
+                          code: pendingInviteCode,
+                          role: userProfile?.role || '엄마',
+                        });
+                        showToast({
+                          kind: 'info',
+                          title: '가족 합류 완료',
+                          summary: '배우자의 가족 공간으로 연결되었어요!',
+                          durationMs: 3000,
+                        });
+                      } catch (err) {
+                        showToast({
+                          kind: 'warning',
+                          title: '합류 실패',
+                          summary: err?.message || '초대 코드를 확인해 주세요.',
+                          durationMs: 4000,
+                        });
+                      }
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold"
+                  >
+                    이 가족으로 합류하기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearInviteCodeFromUrl();
+                      setPendingInviteCode('');
+                    }}
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-[#243444] text-ink-600 dark:text-[#C9D6E2] text-xs font-bold border border-sky-200 dark:border-[#3D5B78]"
+                  >
+                    닫기
+                  </button>
+                </div>
+              </div>
+            )}
+
           {activeTab === 'home' && (
             <HomeTab
               activeBaby={activeBaby}

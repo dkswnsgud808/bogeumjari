@@ -3,6 +3,11 @@ import { X } from 'lucide-react';
 import { fromLocalDateTimeInput, toLocalDateTimeInput } from '../../utils/dateUtils.js';
 
 const POOP_CONDITIONS = ['보통', '황금변', '묽음', '단단함', '녹변'];
+const POOP_AMOUNTS = [
+  { value: '적음', label: '양 적음' },
+  { value: '보통', label: '보통' },
+  { value: '많음', label: '양 많음' },
+];
 
 export default function QuickEditModal({ target, members, onSave, onClose }) {
   const [form, setForm] = useState({});
@@ -21,6 +26,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
     } else if (intent === 'diaper') {
       setForm({
         condition: record.condition || '보통',
+        amount: record.amount || '보통',
         recordedAt: toLocalDateTimeInput(record.recordedAt),
         memo: record.memo || '',
       });
@@ -77,6 +83,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
     } else if (intent === 'diaper') {
       onSave(intent, record.id, {
         condition: form.condition,
+        amount: form.amount || '보통',
         recordedAt: fromLocalDateTimeInput(form.recordedAt),
         memo: form.memo,
       });
@@ -186,7 +193,37 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
           {intent === 'diaper' && (
             <>
               <div>
-                <label className="block text-xs font-semibold text-ink-600 mb-1.5">
+                <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1.5">
+                  양 선택
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {POOP_AMOUNTS.map((opt) => {
+                    const selected = (form.amount || '보통') === opt.value;
+                    const activeStyle =
+                      opt.value === '많음'
+                        ? 'bg-peach-50 dark:bg-[#382623] border-peach-400 text-peach-600 dark:text-peach-300'
+                        : opt.value === '적음'
+                        ? 'bg-sky-50 dark:bg-[#1E2E3D] border-sky-400 text-sky-600 dark:text-sky-300'
+                        : 'bg-sage-50 dark:bg-[#1C2C25] border-sage-400 text-sage-600 dark:text-sage-400';
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, amount: opt.value }))}
+                        className={`py-2 rounded-xl text-xs font-bold border transition ${
+                          selected
+                            ? activeStyle
+                            : 'bg-cream dark:bg-[#1C1817] border-peach-100 dark:border-[#3D3330] text-ink-600 dark:text-[#B5A59E]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1.5">
                   상태
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -197,8 +234,8 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
                       onClick={() => setForm((p) => ({ ...p, condition: c }))}
                       className={`px-3 py-1.5 rounded-full text-xs font-bold border ${
                         form.condition === c
-                          ? 'bg-sage-50 border-sage-400 text-sage-600'
-                          : 'bg-cream border-peach-100 text-ink-600'
+                          ? 'bg-sage-50 dark:bg-[#1C2C25] border-sage-400 text-sage-600 dark:text-sage-400'
+                          : 'bg-cream dark:bg-[#1C1817] border-peach-100 dark:border-[#3D3330] text-ink-600 dark:text-[#B5A59E]'
                       }`}
                     >
                       {c}
@@ -207,7 +244,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-ink-600 mb-1">
+                <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
                   시간
                 </label>
                 <input

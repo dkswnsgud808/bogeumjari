@@ -46,6 +46,18 @@ console.log('1) Voice parser — 5 required prompt examples');
   const r3 = parseNaturalInput('방금 응가했어', { now: fixedNow, members: sampleMembers });
   assert.equal(r3.intent, 'diaper');
   assert.equal(r3.data.type, 'poop');
+  assert.equal(r3.data.amount, '보통');
+
+  const r3Many = parseNaturalInput('방금 응가 많이 했어', { now: fixedNow, members: sampleMembers });
+  assert.equal(r3Many.intent, 'diaper');
+  assert.equal(r3Many.data.amount, '많음');
+  assert.ok(r3Many.summary.includes('양 많음'));
+
+  const r3Little = parseNaturalInput('응가 조금 황금변', { now: fixedNow, members: sampleMembers });
+  assert.equal(r3Little.intent, 'diaper');
+  assert.equal(r3Little.data.condition, '황금변');
+  assert.equal(r3Little.data.amount, '적음');
+  assert.ok(r3Little.summary.includes('양 적음'));
 
   const r4 = parseNaturalInput('12월 21일 아빠 스키캠프', { now: fixedNow, members: sampleMembers });
   assert.equal(r4.intent, 'calendar');
@@ -159,8 +171,12 @@ console.log('5) storageService — CRUD, vaccinations, legacy detection, backup 
   assert.equal(fRes.record.babyId, babyId);
   assert.equal(fRes.record.kind, 'feeding');
 
-  const dRes = storage.addDiaper({ condition: '황금변' });
+  const dRes = storage.addDiaper({ condition: '황금변', amount: '많음' });
   assert.equal(dRes.record.kind, 'diaper');
+  assert.equal(dRes.record.amount, '많음');
+
+  const dUpd = storage.updateDiaper(dRes.record.id, { amount: '적음' });
+  assert.equal(dUpd.record.amount, '적음');
 
   const vRes = storage.toggleVaccinationRecord({
     babyId,

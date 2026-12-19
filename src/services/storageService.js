@@ -58,6 +58,19 @@ let runtimeContext = {
   activeAuthorMemberId: null,
 };
 
+let storageErrorHandler = null;
+
+export function setStorageErrorHandler(fn) {
+  storageErrorHandler = typeof fn === 'function' ? fn : null;
+}
+
+function reportWriteError(actionLabel, err) {
+  console.warn(`${actionLabel} 오류:`, err);
+  if (storageErrorHandler) {
+    storageErrorHandler(actionLabel, err);
+  }
+}
+
 export function configureStorageContext(patch = {}) {
   runtimeContext = { ...runtimeContext, ...patch };
 }
@@ -301,13 +314,16 @@ function ensureFamilyId(state) {
 
 function buildMembersListFromFamilyDoc(familyId, familyDocData) {
   const list = [];
+  const authNames = new Set();
   const memberMap = familyDocData?.members || {};
   for (const [uid, info] of Object.entries(memberMap)) {
+    const roleName = info?.role || info?.displayName || '가족';
+    authNames.add(roleName);
     list.push({
       id: uid,
       uid,
       familyId,
-      name: info?.role || info?.displayName || '가족',
+      name: roleName,
       role: info?.role || 'family',
       displayName: info?.displayName || '',
       color: info?.color || PRESET_MEMBER_COLORS[list.length % PRESET_MEMBER_COLORS.length],
@@ -317,6 +333,8 @@ function buildMembersListFromFamilyDoc(familyId, familyDocData) {
   }
   const customMembers = Array.isArray(familyDocData?.customMembers) ? familyDocData.customMembers : [];
   for (const cm of customMembers) {
+    // 배우자가 이미 해당 호칭(예: '엄마')으로 Google 합류한 경우 중복 보조 태그 숨김
+    if (cm?.name && authNames.has(cm.name)) continue;
     list.push({ ...cm, familyId, isAuthMember: false });
   }
   return list;
@@ -1077,7 +1095,7 @@ export function addFeeding(input) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     setDoc(doc(db, 'families', runtimeContext.familyId, 'logs', record.id), stripUndefined(record)).catch((err) =>
-      console.warn('addFeeding 오류:', err)
+      reportWriteError('수유 저장', err)
     );
     return { state: null, record };
   }
@@ -1109,7 +1127,7 @@ export function updateFeeding(id, patch) {
         memo: patch.memo !== undefined ? patch.memo.trim() : undefined,
         updatedAt: now,
       })
-    ).catch((err) => console.warn('updateFeeding 오류:', err));
+    ).catch((err) => reportWriteError('수유 수정', err));
     return { state: null, record: { id, ...patch } };
   }
 
@@ -1150,7 +1168,7 @@ export function deleteFeeding(id) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     deleteDoc(doc(db, 'families', runtimeContext.familyId, 'logs', id)).catch((err) =>
-      console.warn('deleteFeeding 오류:', err)
+      reportWriteError('수유 삭제', err)
     );
     return null;
   }
@@ -1175,6 +1193,7 @@ export function addDiaper(input) {
     type: input.type || 'poop',
     recordedAt: input.recordedAt || now,
     condition: input.condition || '보통',
+    amount: input.amount || '보통', // '적음' | '보통' | '많음'
     memo: (input.memo || '').trim(),
     source: input.source || 'manual',
     createdAt: now,
@@ -1184,7 +1203,7 @@ export function addDiaper(input) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     setDoc(doc(db, 'families', runtimeContext.familyId, 'logs', record.id), stripUndefined(record)).catch((err) =>
-      console.warn('addDiaper 오류:', err)
+      reportWriteError('배변 저장', err)
     );
     return { state: null, record };
   }
@@ -1204,14 +1223,20 @@ export function updateDiaper(id, patch) {
         memo: patch.memo !== undefined ? patch.memo.trim() : undefined,
         updatedAt: now,
       })
-    ).catch((err) => console.warn('updateDiaper 오류:', err));
+    ).catch((err) => reportWriteError('배변 수정', err));
     return { state: null, record: { id, ...patch } };
   }
   const state = loadAppState();
   let updatedRecord = null;
   const diapers = state.diapers.map((item) => {
     if (item.id !== id) return item;
-    updatedRecord = { ...item, ...patch, memo: patch.memo !== undefined ? patch.memo.trim() : item.memo, updatedAt: now };
+    updatedRecord = {
+      ...item,
+      ...patch,
+      amount: patch.amount ?? item.amount ?? '보통',
+      memo: patch.memo !== undefined ? patch.memo.trim() : item.memo,
+      updatedAt: now,
+    };
     return updatedRecord;
   });
   return { state: saveAppState({ ...state, diapers }), record: updatedRecord };
@@ -1221,7 +1246,7 @@ export function deleteDiaper(id) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     deleteDoc(doc(db, 'families', runtimeContext.familyId, 'logs', id)).catch((err) =>
-      console.warn('deleteDiaper 오류:', err)
+      reportWriteError('배변 삭제', err)
     );
     return null;
   }
@@ -1253,7 +1278,7 @@ export function addMilestone(input) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     setDoc(doc(db, 'families', runtimeContext.familyId, 'milestones', record.id), stripUndefined(record)).catch((err) =>
-      console.warn('addMilestone 오류:', err)
+      reportWriteError('마일스톤 저장', err)
     );
     return { state: null, record };
   }
@@ -1274,7 +1299,7 @@ export function updateMilestone(id, patch) {
         memo: patch.memo !== undefined ? patch.memo.trim() : undefined,
         updatedAt: now,
       })
-    ).catch((err) => console.warn('updateMilestone 오류:', err));
+    ).catch((err) => reportWriteError('마일스톤 수정', err));
     return { state: null, record: { id, ...patch } };
   }
   const state = loadAppState();
@@ -1297,7 +1322,7 @@ export function deleteMilestone(id) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     deleteDoc(doc(db, 'families', runtimeContext.familyId, 'milestones', id)).catch((err) =>
-      console.warn('deleteMilestone 오류:', err)
+      reportWriteError('마일스톤 삭제', err)
     );
     return null;
   }
@@ -1337,7 +1362,7 @@ export function addCalendarEvent(input, membersListOverride = null) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     setDoc(doc(db, 'families', runtimeContext.familyId, 'events', record.id), stripUndefined(record)).catch((err) =>
-      console.warn('addCalendarEvent 오류:', err)
+      reportWriteError('일정 저장', err)
     );
     return { state: null, record };
   }
@@ -1366,7 +1391,7 @@ export function updateCalendarEvent(id, patch, membersListOverride = null) {
         memberNames,
         updatedAt: now,
       })
-    ).catch((err) => console.warn('updateCalendarEvent 오류:', err));
+    ).catch((err) => reportWriteError('일정 수정', err));
     return { state: null, record: { id, ...patch } };
   }
 
@@ -1397,7 +1422,7 @@ export function deleteCalendarEvent(id) {
   if (isFirebaseMode()) {
     const { db } = getFirebaseInstances();
     deleteDoc(doc(db, 'families', runtimeContext.familyId, 'events', id)).catch((err) =>
-      console.warn('deleteCalendarEvent 오류:', err)
+      reportWriteError('일정 삭제', err)
     );
     return null;
   }
@@ -1428,7 +1453,7 @@ export function toggleVaccinationRecord({ babyId, scheduleId, completed, complet
       updatedAt: now,
     };
     setDoc(doc(db, 'families', runtimeContext.familyId, 'vaccinations', docId), data, { merge: true }).catch((err) =>
-      console.warn('toggleVaccinationRecord 오류:', err)
+      reportWriteError('접종·검진 저장', err)
     );
     return null;
   }
