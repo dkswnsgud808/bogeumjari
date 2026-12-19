@@ -271,3 +271,43 @@ export function computeFeedingIntervals(feedings = []) {
     totalIntervalsCount: validIntervals.length,
   };
 }
+
+/**
+ * YYYY-MM-DD 날짜에 days일을 더한 YYYY-MM-DD 문자열을 반환합니다.
+ */
+export function addDaysToYmd(ymd, days) {
+  const base = parseLocalDate(ymd);
+  if (!base) return ymd || '';
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + Number(days || 0));
+  return toLocalDateString(next);
+}
+
+/**
+ * 시작일(date)부터 종료일(endDate)까지의 모든 YYYY-MM-DD 배열을 반환합니다.
+ */
+export function expandEventDateStrings(evt, maxDays = 60) {
+  if (!evt?.date) return [];
+  const start = parseLocalDate(evt.date);
+  if (!start) return [evt.date];
+  const end = evt.endDate && evt.endDate > evt.date ? parseLocalDate(evt.endDate) : null;
+  if (!end) return [evt.date];
+
+  const dates = [];
+  const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  for (let i = 0; i < maxDays && cursor.getTime() <= end.getTime(); i += 1) {
+    dates.push(toLocalDateString(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dates;
+}
+
+/**
+ * 일정의 총 진행 일수(포함)를 반환합니다.
+ */
+export function getEventDurationDays(evt) {
+  if (!evt?.date || !evt?.endDate || evt.endDate <= evt.date) return 1;
+  const s = parseLocalDate(evt.date);
+  const e = parseLocalDate(evt.endDate);
+  if (!s || !e) return 1;
+  return Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000) + 1);
+}

@@ -148,18 +148,79 @@ function resolveMonthDayDate(month, day, now, baseYear = null) {
   return new Date(year, month - 1, day);
 }
 
+const SINO_DIGITS = {
+  일: 1,
+  이: 2,
+  삼: 3,
+  사: 4,
+  오: 5,
+  육: 6,
+  칠: 7,
+  팔: 8,
+  구: 9,
+};
+
+function parseSinoKoreanNumber(str) {
+  if (!str) return null;
+  const cleaned = str.trim();
+  if (/^\d+$/.test(cleaned)) return Number(cleaned);
+  let total = 0;
+  const m = /^(?:([일이삼사오육칠팔구])?십)?([일이삼사오육칠팔구])?$/.exec(cleaned);
+  if (!m || (!m[0])) return null;
+  if (cleaned.includes('십')) {
+    const tens = m[1] ? SINO_DIGITS[m[1]] : 1;
+    const ones = m[2] ? SINO_DIGITS[m[2]] : 0;
+    total = tens * 10 + ones;
+  } else if (m[2]) {
+    total = SINO_DIGITS[m[2]];
+  }
+  return total > 0 ? total : null;
+}
+
+/**
+ * 음성 인식(ko-KR STT)이 한글 숫자로 반환한 월/일 표현만 숫자로 정규화합니다.
+ * 예: "십이월 이십일일부터 십이월 이십삼일까지" -> "12월 21일부터 12월 23일까지"
+ */
+function normalizeKoreanDateNumbers(text) {
+  let out = String(text || '');
+  // "시월" -> "10월", "십이월" -> "12월", "이월" -> "2월" 등
+  out = out.replace(/시\s*월/g, '10월');
+  out = out.replace(/유\s*월/g, '6월');
+  out = out.replace(
+    /((?:일)?십[일이삼사오육칠팔구]?|[일이삼사오육칠팔구])\s*월/g,
+    (match, numStr) => {
+      const n = parseSinoKoreanNumber(numStr);
+      return n && n >= 1 && n <= 12 ? `${n}월` : match;
+    }
+  );
+  // "이십일일" -> "21일", "이십삼일" -> "23일", "삼십일일" -> "31일" 등
+  out = out.replace(
+    /((?:[이삼]?십)[일이삼사오육칠팔구]?|[일이삼사오육칠팔구])\s*일(?=\s*(?:부터|까지|에서|동안|,|~|-|–|—|$|[가-힣]))/g,
+    (match, numStr) => {
+      // "일일"(하루) 같은 오인 방지: 단일 '일'은 숫자 날짜로 변환하지 않음
+      if (numStr === '일') return match;
+      const n = parseSinoKoreanNumber(numStr);
+      return n && n >= 1 && n <= 31 ? `${n}일` : match;
+    }
+  );
+  return out;
+}
+
 /**
  * 날짜 범위 추출:
- * - "12월 21일부터 12월 23일까지", "12월 29일~1월 2일"
- * - "12월 21일부터 23일까지", "12월 21일~23일", "12월 21~23일"
+ * - "12월 21일부터 12월 23일까지", "12월 21일부터, 12월 23일까지", "12월 21일 12월 23일까지"
+ * - "12월 21일부터 23일까지", "12월 21일 23일까지", "12월 21~23일"
+ * - "12/21~12/23", "12/21부터 12/23까지", "12.21~12.23"
  * - "내일부터 모레까지", "오늘부터 글피까지"
  * - "12월 21일부터 2박 3일", "12월 21일부터 3일간"
  */
 function extractDateRange(text, now) {
-  // 1. M월 D일 ~ M월 D일 (월/일 ~ 월/일)
+  const norm = normalizeKoreanDateNumbers(text);
+
+  // 1. M월 D일 ~ M월 D일 (월/일 ~ 월/일; STT 쉼표/조사 생략 포함)
   const mdToMd =
-    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:부터|에서|~|-|–|—))\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:까지|동안))?/.exec(
-      text
+    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*,?\s*(?:부터|에서|~|-|–|—)\s*,?\s*|\s+(?=\d{1,2}\s*월\s*\d{1,2}\s*일?\s*(?:까지|동안)))(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:까지|동안))?/.exec(
+      norm
     );
   if (mdToMd) {
     const sm = Number(mdToMd[1]);
@@ -175,14 +236,15 @@ function extractDateRange(text, now) {
       date: toLocalDateString(startObj),
       endDate: toLocalDateString(endObj) > toLocalDateString(startObj) ? toLocalDateString(endObj) : '',
       token: mdToMd[0],
+      normalizedText: norm,
       explicit: true,
     };
   }
 
-  // 2. M월 D일 ~ D일 (같은 달: "12월 21일부터 23일까지", "12월 21~23일")
+  // 2. M월 D일 ~ D일 (같은 달; STT 쉼표/조사 생략 포함)
   const mdToD =
-    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:부터|에서|~|-|–|—))\s*(\d{1,2})\s*일?(?!\s*(?:월|간|박|동안|후|전|시|분))(?:\s*(?:까지|동안))?/.exec(
-      text
+    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*,?\s*(?:부터|에서|~|-|–|—)\s*,?\s*|\s+(?=\d{1,2}\s*일?\s*(?:까지|동안)))(\d{1,2})\s*일?(?!\s*(?:월|간|박|동안|후|전|시|분))(?:\s*(?:까지|동안))?/.exec(
+      norm
     );
   if (mdToD) {
     const sm = Number(mdToD[1]);
@@ -190,7 +252,6 @@ function extractDateRange(text, now) {
     const ed = Number(mdToD[3]);
     const startObj = resolveMonthDayDate(sm, sd, now);
     let endObj = new Date(startObj.getFullYear(), sm - 1, ed);
-    // 종료일이 시작일보다 작으면 다음 달로 보정 (예: 12월 30일부터 2일까지)
     if (endObj.getTime() < startObj.getTime()) {
       endObj = new Date(startObj.getFullYear(), sm, ed);
     }
@@ -198,13 +259,40 @@ function extractDateRange(text, now) {
       date: toLocalDateString(startObj),
       endDate: toLocalDateString(endObj) > toLocalDateString(startObj) ? toLocalDateString(endObj) : '',
       token: mdToD[0],
+      normalizedText: norm,
       explicit: true,
     };
   }
 
-  // 3. 상대 날짜 범위: "오늘부터 모레까지", "내일~글피"
+  // 3. 숫자 슬래시/점 범위: "12/21~12/23", "12/21부터 12/23까지", "12.21~12.23"
+  const slashRange =
+    /(\d{1,2})\s*[/.]\s*(\d{1,2})(?:\s*,?\s*(?:부터|에서|~|-|–|—)\s*,?\s*|\s+(?=\d{1,2}\s*[/.]\s*\d{1,2}\s*(?:까지|동안)))(\d{1,2})\s*[/.]\s*(\d{1,2})(?:\s*(?:까지|동안))?/.exec(
+      norm
+    );
+  if (slashRange) {
+    const sm = Number(slashRange[1]);
+    const sd = Number(slashRange[2]);
+    const em = Number(slashRange[3]);
+    const ed = Number(slashRange[4]);
+    if (sm >= 1 && sm <= 12 && sd >= 1 && sd <= 31 && em >= 1 && em <= 12 && ed >= 1 && ed <= 31) {
+      const startObj = resolveMonthDayDate(sm, sd, now);
+      let endObj = new Date(startObj.getFullYear(), em - 1, ed);
+      if (endObj.getTime() < startObj.getTime()) {
+        endObj = new Date(startObj.getFullYear() + 1, em - 1, ed);
+      }
+      return {
+        date: toLocalDateString(startObj),
+        endDate: toLocalDateString(endObj) > toLocalDateString(startObj) ? toLocalDateString(endObj) : '',
+        token: slashRange[0],
+        normalizedText: norm,
+        explicit: true,
+      };
+    }
+  }
+
+  // 4. 상대 날짜 범위: "오늘부터 모레까지", "내일~글피"
   const relOffsets = { 오늘: 0, 내일: 1, 모레: 2, 글피: 3, 어제: -1 };
-  const relRange = /(어제|오늘|내일|모레|글피)\s*(?:부터|에서|~|-|–|—)\s*(오늘|내일|모레|글피)(?:\s*까지)?/.exec(text);
+  const relRange = /(어제|오늘|내일|모레|글피)\s*,?\s*(?:부터|에서|~|-|–|—)\s*(오늘|내일|모레|글피)(?:\s*까지)?/.exec(norm);
   if (relRange) {
     const sDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + relOffsets[relRange[1]]);
     const eDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + relOffsets[relRange[2]]);
@@ -213,15 +301,16 @@ function extractDateRange(text, now) {
         date: toLocalDateString(sDate),
         endDate: toLocalDateString(eDate) > toLocalDateString(sDate) ? toLocalDateString(eDate) : '',
         token: relRange[0],
+        normalizedText: norm,
         explicit: true,
       };
     }
   }
 
-  // 4. 시작일 + "N박 M일" 또는 "N일간" (예: "12월 21일부터 2박 3일", "내일부터 3일간")
-  const single = extractDate(text, now);
-  const nightsMatch = /(\d{1,2})\s*박\s*(\d{1,2})\s*일/.exec(text);
-  if (nightsMatch && (single.explicit || /오늘/.test(text))) {
+  // 5. 시작일 + "N박 M일" 또는 "N일간" (예: "12월 21일부터 2박 3일", "내일부터 3일간")
+  const single = extractDate(norm, now);
+  const nightsMatch = /(\d{1,2})\s*박\s*(\d{1,2})\s*일/.exec(norm);
+  if (nightsMatch && (single.explicit || /오늘/.test(norm))) {
     const nights = Number(nightsMatch[1]);
     const [sy, sm, sd] = single.date.split('-').map(Number);
     const endObj = new Date(sy, sm - 1, sd + nights);
@@ -229,11 +318,12 @@ function extractDateRange(text, now) {
       date: single.date,
       endDate: nights > 0 ? toLocalDateString(endObj) : '',
       token: single.token ? single.token : '',
+      normalizedText: norm,
       explicit: true,
     };
   }
-  const daysSpanMatch = /(?:부터\s*)?(\d{1,2})\s*일\s*(?:간|동안)/.exec(text);
-  if (daysSpanMatch && (single.explicit || /오늘/.test(text))) {
+  const daysSpanMatch = /(?:부터\s*)?(\d{1,2})\s*일\s*(?:간|동안)/.exec(norm);
+  if (daysSpanMatch && (single.explicit || /오늘/.test(norm))) {
     const span = Number(daysSpanMatch[1]);
     if (span > 1) {
       const [sy, sm, sd] = single.date.split('-').map(Number);
@@ -242,12 +332,13 @@ function extractDateRange(text, now) {
         date: single.date,
         endDate: toLocalDateString(endObj),
         token: single.token ? single.token : '',
+        normalizedText: norm,
         explicit: true,
       };
     }
   }
 
-  return { ...single, endDate: '' };
+  return { ...single, endDate: '', normalizedText: norm };
 }
 
 /**
@@ -434,15 +525,16 @@ export function parseNaturalInput(rawText, context = {}) {
     };
   }
 
-  // 5. 가족 캘린더 일정 감지 (예: "12월 21일 아빠 스키캠프")
+  // 5. 가족 캘린더 일정 감지 (예: "12월 21일부터 12월 23일까지 아빠 스키캠프")
   if (dateInfo.explicit || SCHEDULE_KEYWORDS.test(text) || matchedMembers.length > 0) {
-    let title = text;
+    let title = dateInfo.normalizedText || text;
     if (dateInfo.token) {
       title = title.replace(dateInfo.token, ' ');
     }
-    // 명시적 시각 토큰 및 잔여 조사("부터", "까지") 정리
+    // 명시적 시각 토큰 및 잔여 구두점/조사("부터", "까지", ",") 정리
     title = title
       .replace(/(오전|오후|새벽|저녁|밤|아침)?\s*\d{1,2}\s*시(?:\s*\d{1,2}\s*분|\s*반)?/g, ' ')
+      .replace(/[,~]/g, ' ')
       .replace(/^\s*(부터|까지|동안|에서)\s+/, ' ')
       .replace(/\s*(일정\s*등록|일정\s*추가|캘린더에\s*추가|등록해\s*줘|추가해\s*줘|저장해\s*줘|일정)$/g, ' ')
       .replace(/\s+/g, ' ')

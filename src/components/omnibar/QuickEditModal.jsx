@@ -1,12 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
-import { fromLocalDateTimeInput, toLocalDateTimeInput } from '../../utils/dateUtils.js';
+import {
+  addDaysToYmd,
+  formatDateDot,
+  fromLocalDateTimeInput,
+  getEventDurationDays,
+  toLocalDateTimeInput,
+} from '../../utils/dateUtils.js';
 
 const POOP_CONDITIONS = ['보통', '황금변', '묽음', '단단함', '녹변'];
 const POOP_AMOUNTS = [
   { value: '적음', label: '양 적음' },
   { value: '보통', label: '보통' },
   { value: '많음', label: '양 많음' },
+];
+const DURATION_PRESETS = [
+  { label: '당일', days: 0 },
+  { label: '1박 2일', days: 1 },
+  { label: '2박 3일', days: 2 },
+  { label: '3박 4일', days: 3 },
 ];
 
 export default function QuickEditModal({ target, members, onSave, onClose }) {
@@ -37,10 +49,12 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
         memo: record.memo || '',
       });
     } else if (intent === 'calendar') {
+      const hasRange = Boolean(record.endDate && record.endDate > record.date);
       setForm({
         title: record.title || '',
         date: record.date || '',
-        endDate: record.endDate || '',
+        isMultiDay: hasRange,
+        endDate: hasRange ? record.endDate : '',
         time: record.time || '',
         memberIds: Array.isArray(record.memberIds) ? record.memberIds : [],
         memo: record.memo || '',
@@ -100,7 +114,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
       onSave(intent, record.id, {
         title: form.title.trim(),
         date: form.date,
-        endDate: form.endDate && form.endDate > form.date ? form.endDate : '',
+        endDate: form.isMultiDay && form.endDate && form.endDate > form.date ? form.endDate : '',
         time: form.time || '',
         memberIds: form.memberIds || [],
         memo: form.memo,
@@ -302,10 +316,65 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
                   className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3.5 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.isMultiDay)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setForm((p) => ({
+                        ...p,
+                        isMultiDay: checked,
+                        endDate: checked
+                          ? p.endDate && p.endDate > p.date
+                            ? p.endDate
+                            : addDaysToYmd(p.date, 1)
+                          : '',
+                      }));
+                    }}
+                    className="w-4 h-4 rounded accent-sky-500"
+                  />
+                  <span className="text-xs font-bold text-ink-900 dark:text-[#F5ECE7]">
+                    여러 날 진행 (언제부터 ~ 언제까지)
+                  </span>
+                </label>
+
+                <div className="flex gap-1.5 flex-wrap">
+                  {DURATION_PRESETS.map((p) => {
+                    const targetEnd = p.days > 0 ? addDaysToYmd(form.date, p.days) : '';
+                    const active =
+                      p.days === 0
+                        ? !form.isMultiDay
+                        : Boolean(form.isMultiDay && form.endDate === targetEnd);
+                    return (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            isMultiDay: p.days > 0,
+                            endDate: p.days > 0 ? addDaysToYmd(prev.date, p.days) : '',
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                          active
+                            ? 'bg-sky-500 text-white border-sky-500'
+                            : 'bg-cream dark:bg-[#1C1817] border-peach-100 dark:border-[#3D3330] text-ink-600 dark:text-[#B5A59E]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={`grid gap-2.5 ${form.isMultiDay ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 <div>
                   <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
-                    시작일
+                    {form.isMultiDay ? '시작일 (언제부터)' : '날짜'}
                   </label>
                   <input
                     type="date"
@@ -315,26 +384,39 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
                       setForm((p) => ({
                         ...p,
                         date: v,
-                        endDate: p.endDate && p.endDate < v ? '' : p.endDate,
+                        endDate:
+                          p.isMultiDay && (!p.endDate || p.endDate < v)
+                            ? addDaysToYmd(v, 1)
+                            : p.endDate,
                       }));
                     }}
                     required
                     className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
-                    종료일 (선택)
-                  </label>
-                  <input
-                    type="date"
-                    value={form.endDate || ''}
-                    min={form.date || undefined}
-                    onChange={(e) => setForm((p) => ({ ...p, endDate: e.target.value }))}
-                    className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
-                  />
-                </div>
+                {form.isMultiDay && (
+                  <div>
+                    <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
+                      종료일 (언제까지)
+                    </label>
+                    <input
+                      type="date"
+                      value={form.endDate || ''}
+                      min={form.date || undefined}
+                      onChange={(e) => setForm((p) => ({ ...p, endDate: e.target.value }))}
+                      required
+                      className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
+                    />
+                  </div>
+                )}
               </div>
+
+              {form.isMultiDay && form.date && form.endDate && form.endDate > form.date && (
+                <p className="text-[11px] font-bold text-sky-600 dark:text-sky-300 bg-sky-50 dark:bg-[#1E2E3D] px-3 py-1.5 rounded-xl text-center">
+                  {formatDateDot(form.date)} ~ {formatDateDot(form.endDate)} (총{' '}
+                  {getEventDurationDays({ date: form.date, endDate: form.endDate })}일간)
+                </p>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
                   시간 (선택)

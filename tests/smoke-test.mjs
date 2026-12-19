@@ -10,7 +10,11 @@ globalThis.localStorage = {
 };
 
 const { parseNaturalInput } = await import('../src/services/voiceParser.js');
-const { calculateBabyAge, computeFeedingIntervals } = await import('../src/utils/dateUtils.js');
+const {
+  calculateBabyAge,
+  computeFeedingIntervals,
+  expandEventDateStrings,
+} = await import('../src/utils/dateUtils.js');
 const {
   generateInviteCode,
   normalizeInviteCode,
@@ -89,6 +93,27 @@ console.log('1) Voice parser — 5 required prompt examples');
   assert.equal(rRangeNights.intent, 'calendar');
   assert.equal(rRangeNights.data.date, '2026-12-21');
   assert.equal(rRangeNights.data.endDate, '2026-12-23');
+
+  // STT / natural spoken Korean variants
+  for (const phrase of [
+    '12월 21일부터 12월 23일까지 아빠 스키캠프',
+    '12월 21일부터, 12월 23일까지 아빠 스키캠프',
+    '12월 21일 12월 23일까지 아빠 스키캠프',
+    '12월 21일 23일까지 아빠 스키캠프',
+    '12/21~12/23 아빠 스키캠프',
+    '12월 이십일일부터 십이월 이십삼일까지 아빠 스키캠프',
+  ]) {
+    const res = parseNaturalInput(phrase, { now: fixedNow, members: sampleMembers });
+    assert.equal(res.intent, 'calendar', `Failed intent for: ${phrase}`);
+    assert.equal(res.data.date, '2026-12-21', `Failed start date for: ${phrase}`);
+    assert.equal(res.data.endDate, '2026-12-23', `Failed end date for: ${phrase}`);
+    assert.ok(res.data.title.includes('스키캠프'), `Failed title for: ${phrase} -> ${res.data.title}`);
+  }
+
+  assert.deepEqual(
+    expandEventDateStrings({ date: '2026-12-21', endDate: '2026-12-23' }),
+    ['2026-12-21', '2026-12-22', '2026-12-23']
+  );
 
   const r5 = parseNaturalInput('오늘 첫 뒤집기 성공', { now: fixedNow, members: sampleMembers });
   assert.equal(r5.intent, 'milestone');

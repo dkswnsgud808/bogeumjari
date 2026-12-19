@@ -8,36 +8,21 @@ import {
   X,
   Calendar as CalendarIcon,
 } from 'lucide-react';
-import { formatDateDot, parseLocalDate, toLocalDateString } from '../../utils/dateUtils.js';
+import {
+  addDaysToYmd,
+  expandEventDateStrings,
+  formatDateDot,
+  getEventDurationDays,
+  toLocalDateString,
+} from '../../utils/dateUtils.js';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
-/**
- * 시작일(date)부터 종료일(endDate)까지의 모든 YYYY-MM-DD 배열을 반환합니다.
- */
-function expandEventDateStrings(evt, maxDays = 60) {
-  if (!evt?.date) return [];
-  const start = parseLocalDate(evt.date);
-  if (!start) return [evt.date];
-  const end = evt.endDate && evt.endDate > evt.date ? parseLocalDate(evt.endDate) : null;
-  if (!end) return [evt.date];
-
-  const dates = [];
-  const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-  for (let i = 0; i < maxDays && cursor.getTime() <= end.getTime(); i += 1) {
-    dates.push(toLocalDateString(cursor));
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return dates;
-}
-
-function getEventDurationDays(evt) {
-  if (!evt?.date || !evt?.endDate || evt.endDate <= evt.date) return 1;
-  const s = parseLocalDate(evt.date);
-  const e = parseLocalDate(evt.endDate);
-  if (!s || !e) return 1;
-  return Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000) + 1);
-}
+const DURATION_PRESETS = [
+  { label: '당일', days: 0 },
+  { label: '1박 2일', days: 1 },
+  { label: '2박 3일', days: 2 },
+  { label: '3박 4일', days: 3 },
+];
 
 function formatShortPeriod(evt) {
   if (!evt?.date || !evt?.endDate || evt.endDate <= evt.date) return '';
@@ -62,6 +47,8 @@ export default function CalendarTab({
 
   // Add form state
   const [title, setTitle] = useState('');
+  const [startDate, setStartDate] = useState(todayStr);
+  const [isMultiDay, setIsMultiDay] = useState(false);
   const [endDate, setEndDate] = useState('');
   const [time, setTime] = useState('');
   const [memo, setMemo] = useState('');
@@ -138,21 +125,45 @@ export default function CalendarTab({
   const handleAddSubmit = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
+    const finalStart = startDate || selectedDate;
+    const finalEnd = isMultiDay && endDate && endDate > finalStart ? endDate : '';
     onAddCalendarEvent({
       title: title.trim(),
-      date: selectedDate,
-      endDate: endDate && endDate > selectedDate ? endDate : '',
+      date: finalStart,
+      endDate: finalEnd,
       time,
       memberIds,
       memo: memo.trim(),
       source: 'manual',
     });
     setTitle('');
+    setIsMultiDay(false);
     setEndDate('');
     setTime('');
     setMemo('');
     setMemberIds([]);
     setShowAddForm(false);
+  };
+
+  const applyDurationPreset = (days) => {
+    const base = startDate || selectedDate;
+    if (days <= 0) {
+      setIsMultiDay(false);
+      setEndDate('');
+    } else {
+      setIsMultiDay(true);
+      setEndDate(addDaysToYmd(base, days));
+    }
+  };
+
+  const getMultiDaySpanClass = (dateStr, dayEvents) => {
+    const multi = dayEvents.find((evt) => evt.endDate && evt.endDate > evt.date);
+    if (!multi) return '';
+    const isStart = dateStr === multi.date;
+    const isEnd = dateStr === multi.endDate;
+    if (isStart) return 'bg-sky-100/75 dark:bg-[#1D3042] rounded-l-2xl';
+    if (isEnd) return 'bg-sky-100/75 dark:bg-[#1D3042] rounded-r-2xl';
+    return 'bg-sky-100/75 dark:bg-[#1D3042]';
   };
 
   const getEventDotColors = (evt) => {
@@ -255,48 +266,50 @@ export default function CalendarTab({
             const isSelected = cell.dateStr === selectedDate;
             const dayEvents = eventsByDate.get(cell.dateStr) || [];
             const dow = idx % 7;
+            const spanClass = !isSelected ? getMultiDaySpanClass(cell.dateStr, dayEvents) : '';
 
             return (
-              <button
-                key={cell.dateStr}
-                type="button"
-                onClick={() => setSelectedDate(cell.dateStr)}
-                className={`h-11 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition ${
-                  isSelected
-                    ? 'bg-peach-500 text-white shadow-sm'
-                    : isToday
-                    ? 'bg-peach-50 dark:bg-[#382724] text-peach-600 dark:text-peach-300 font-bold'
-                    : 'hover:bg-cream dark:hover:bg-[#2E2725]'
-                }`}
-              >
-                <span
-                  className={`text-xs leading-none ${
+              <div key={cell.dateStr} className={`py-0.5 ${spanClass}`}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(cell.dateStr)}
+                  className={`w-full h-10 rounded-2xl flex flex-col items-center justify-center gap-0.5 transition ${
                     isSelected
-                      ? 'font-bold text-white'
+                      ? 'bg-peach-500 text-white shadow-sm'
                       : isToday
-                      ? 'font-bold'
-                      : dow === 0
-                      ? 'text-rose-500 dark:text-rose-400'
-                      : dow === 6
-                      ? 'text-sky-500 dark:text-sky-400'
-                      : 'text-ink-900 dark:text-[#EAE0DB]'
+                      ? 'bg-peach-50 dark:bg-[#382724] text-peach-600 dark:text-peach-300 font-bold'
+                      : 'hover:bg-cream dark:hover:bg-[#2E2725]'
                   }`}
                 >
-                  {cell.day}
-                </span>
-                <div className="flex items-center gap-0.5 h-1.5">
-                  {dayEvents.slice(0, 3).map((evt) => {
-                    const dotColor = isSelected ? '#FFFFFF' : getEventDotColors(evt)[0];
-                    return (
-                      <span
-                        key={evt.id}
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: dotColor }}
-                      />
-                    );
-                  })}
-                </div>
-              </button>
+                  <span
+                    className={`text-xs leading-none ${
+                      isSelected
+                        ? 'font-bold text-white'
+                        : isToday
+                        ? 'font-bold'
+                        : dow === 0
+                        ? 'text-rose-500 dark:text-rose-400'
+                        : dow === 6
+                        ? 'text-sky-500 dark:text-sky-400'
+                        : 'text-ink-900 dark:text-[#EAE0DB]'
+                    }`}
+                  >
+                    {cell.day}
+                  </span>
+                  <div className="flex items-center gap-0.5 h-1.5">
+                    {dayEvents.slice(0, 3).map((evt) => {
+                      const dotColor = isSelected ? '#FFFFFF' : getEventDotColors(evt)[0];
+                      return (
+                        <span
+                          key={evt.id}
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ backgroundColor: dotColor }}
+                        />
+                      );
+                    })}
+                  </div>
+                </button>
+              </div>
             );
           })}
         </div>
@@ -320,7 +333,17 @@ export default function CalendarTab({
           </div>
           <button
             type="button"
-            onClick={() => setShowAddForm((v) => !v)}
+            onClick={() => {
+              setShowAddForm((prev) => {
+                const next = !prev;
+                if (next) {
+                  setStartDate(selectedDate);
+                  setIsMultiDay(false);
+                  setEndDate('');
+                }
+                return next;
+              });
+            }}
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-sky-50 dark:bg-[#1E2E3D] text-sky-600 dark:text-sky-300 text-xs font-bold"
           >
             {showAddForm ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
@@ -342,35 +365,94 @@ export default function CalendarTab({
               autoFocus
               className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3.5 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
             />
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
-                  시작일
-                </label>
+            {/* Period toggle & quick duration presets */}
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
                 <input
-                  type="date"
-                  value={selectedDate}
+                  type="checkbox"
+                  checked={isMultiDay}
                   onChange={(e) => {
-                    const v = e.target.value;
-                    setSelectedDate(v);
-                    if (endDate && endDate < v) setEndDate('');
+                    const checked = e.target.checked;
+                    setIsMultiDay(checked);
+                    if (checked && (!endDate || endDate <= startDate)) {
+                      setEndDate(addDaysToYmd(startDate || selectedDate, 1));
+                    } else if (!checked) {
+                      setEndDate('');
+                    }
                   }}
-                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+                  className="w-4 h-4 rounded accent-sky-500"
                 />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
-                  종료일 (선택)
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  min={selectedDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
-                />
+                <span className="text-xs font-bold text-ink-900 dark:text-[#F5ECE7]">
+                  여러 날 진행되는 일정 (언제부터 ~ 언제까지)
+                </span>
+              </label>
+
+              <div className="flex gap-1.5 flex-wrap">
+                {DURATION_PRESETS.map((p) => {
+                  const base = startDate || selectedDate;
+                  const targetEnd = p.days > 0 ? addDaysToYmd(base, p.days) : '';
+                  const active = p.days === 0 ? !isMultiDay : isMultiDay && endDate === targetEnd;
+                  return (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => applyDurationPreset(p.days)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                        active
+                          ? 'bg-sky-500 text-white border-sky-500'
+                          : 'bg-white dark:bg-[#241F1D] border-peach-100 dark:border-[#3D3330] text-ink-600 dark:text-[#B5A59E]'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+
+            <div className={`grid gap-2 ${isMultiDay ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              <div>
+                <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
+                  {isMultiDay ? '시작일 (언제부터)' : '날짜'}
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setStartDate(v);
+                    setSelectedDate(v);
+                    if (isMultiDay && (!endDate || endDate < v)) {
+                      setEndDate(addDaysToYmd(v, 1));
+                    }
+                  }}
+                  required
+                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+                />
+              </div>
+              {isMultiDay && (
+                <div>
+                  <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
+                    종료일 (언제까지)
+                  </label>
+                  <input
+                    type="date"
+                    value={endDate}
+                    min={startDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    required
+                    className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {isMultiDay && startDate && endDate && endDate > startDate && (
+              <p className="text-[11px] font-bold text-sky-600 dark:text-sky-300 bg-sky-50 dark:bg-[#1E2E3D] px-3 py-1.5 rounded-xl text-center">
+                {formatDateDot(startDate)} ~ {formatDateDot(endDate)} (총{' '}
+                {getEventDurationDays({ date: startDate, endDate })}일간)
+              </p>
+            )}
             <input
               type="time"
               value={time}
