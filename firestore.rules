@@ -1,0 +1,98 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function familyDoc(familyId) {
+      return get(/databases/$(database)/documents/families/$(familyId));
+    }
+
+    function isFamilyMember(familyId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/families/$(familyId))
+        && request.auth.uid in familyDoc(familyId).data.memberUids;
+    }
+
+    // 사용자 프로필: 본인 문서만 읽기/쓰기 가능
+    match /users/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // 6자리 가족 초대 코드:
+    // - 단건 get만 허용하고 목록 탐색(list)은 완전 차단
+    // - 생성은 해당 가족 구성원만 가능
+    // - 삭제는 생성자 또는 해당 가족 구성원만 가능 (재발급 시 기존 코드 정리)
+    match /invites/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.familyId is string
+        && isFamilyMember(request.resource.data.familyId)
+        && request.resource.data.expiresAt is timestamp;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && (resource.data.createdBy == request.auth.uid
+            || isFamilyMember(resource.data.familyId));
+    }
+
+    // 가족 루트 문서:
+    // - 읽기: memberUids 포함 사용자만
+    // - 생성: 생성자가 ownerUid이자 memberUids: [uid] 1명으로 시작
+    // - 수정: 기존 구성원(최대 6명) 또는 유효한 초대 코드를 제시한 신규 합류 배우자(본인 uid 1개 추가만 허용)
+    match /families/{familyId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.memberUids is list
+        && request.resource.data.memberUids.size() == 1
+        && request.resource.data.memberUids[0] == request.auth.uid;
+
+      allow update: if isSignedIn() && (
+        // 기존 가족 구성원의 일반 수정
+        (
+          request.auth.uid in resource.data.memberUids
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.memberUids is list
+          && request.resource.data.memberUids.size() <= 6
+        )
+        ||
+        // 유효한 6자리 초대 코드로 신규 합류 (본인 uid 1개만 추가, 최대 6명)
+        (
+          !(request.auth.uid in resource.data.memberUids)
+          && request.resource.data.memberUids is list
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+          && request.resource.data.memberUids.size() <= 6
+          && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+          && request.auth.uid in request.resource.data.memberUids
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['memberUids', 'members', 'lastJoinedInviteCode', 'updatedAt'])
+          && request.resource.data.members.diff(resource.data.members).affectedKeys()
+               .hasOnly([request.auth.uid])
+          && request.resource.data.lastJoinedInviteCode is string
+          && exists(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinedInviteCode))
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinedInviteCode)).data.familyId == familyId
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.lastJoinedInviteCode)).data.expiresAt > request.time
+        )
+      );
+
+      allow delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      // 가족 하위 컬렉션 격리: babies, logs, events, milestones, vaccinations, albums
+      match /{subcollection}/{docId} {
+        allow read, write: if isSignedIn()
+          && subcollection in ['babies', 'logs', 'events', 'milestones', 'vaccinations', 'albums']
+          && isFamilyMember(familyId);
+      }
+    }
+
+    // 그 외 모든 경로 기본 차단
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

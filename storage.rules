@@ -1,0 +1,25 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isFamilyMember(familyId) {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/families/$(familyId))
+        && request.auth.uid in firestore.get(/databases/(default)/documents/families/$(familyId)).data.memberUids;
+    }
+
+    // 추억 앨범 사진 경로: families/{familyId}/albums/{photoId}.jpg
+    match /families/{familyId}/albums/{photoId} {
+      allow read, delete: if isFamilyMember(familyId);
+      allow create, update: if isFamilyMember(familyId)
+        && photoId.matches('.*\\.jpg$')
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // 그 외 모든 경로 기본 차단
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
