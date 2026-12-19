@@ -392,47 +392,34 @@ export async function createNewFamily({
         }))
       : defaultCustomMembers;
 
-  const ops = [];
-
-  ops.push({
-    type: 'set',
-    ref: doc(db, 'families', familyId),
-    data: {
-      name: finalFamilyName,
-      ownerUid: uid,
-      memberUids: [uid],
-      members: {
-        [uid]: {
-          role: trimmedRole,
-          displayName: displayName || trimmedRole,
-          color: trimmedRole === '아빠' ? '#6EB5FF' : '#F48C72',
-          joinedAt: nowIso,
-        },
+  // 1단계: families/{familyId} 루트 문서를 먼저 커밋
+  // (Firestore 보안 규칙의 하위 컬렉션 exists() 검사가 배치 이전 상태를 보므로 분리 필수)
+  await setDoc(doc(db, 'families', familyId), {
+    name: finalFamilyName,
+    ownerUid: uid,
+    memberUids: [uid],
+    members: {
+      [uid]: {
+        role: trimmedRole,
+        displayName: displayName || trimmedRole,
+        color: trimmedRole === '아빠' ? '#6EB5FF' : '#F48C72',
+        joinedAt: nowIso,
       },
-      customMembers,
-      activeInviteCode: null,
-      activeInviteExpiresAt: null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
     },
+    customMembers,
+    activeInviteCode: null,
+    activeInviteExpiresAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
   });
 
-  ops.push({
-    type: 'set',
-    ref: doc(db, 'users', uid),
-    data: {
-      displayName: displayName || trimmedRole,
-      familyId,
-      role: trimmedRole,
-      updatedAt: nowIso,
-    },
-    options: { merge: true },
-  });
+  // 2단계: 하위 컬렉션 문서(아기 프로필 및 기존 localStorage 이관 데이터) 일괄 커밋
+  const subOps = [];
 
   if (legacy && legacy.babies.length > 0) {
     // 기존 localStorage 데이터 일괄 이관
     for (const b of legacy.babies) {
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'babies', b.id || createId('baby')),
         data: stripUndefined({ ...b, familyId, updatedAt: nowIso }),
@@ -440,7 +427,7 @@ export async function createNewFamily({
     }
     for (const f of legacy.feedings) {
       const id = f.id || createId('feed');
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'logs', id),
         data: stripUndefined({ ...f, id, familyId, kind: 'feeding', updatedAt: nowIso }),
@@ -448,7 +435,7 @@ export async function createNewFamily({
     }
     for (const d of legacy.diapers) {
       const id = d.id || createId('diap');
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'logs', id),
         data: stripUndefined({ ...d, id, familyId, kind: 'diaper', updatedAt: nowIso }),
@@ -456,7 +443,7 @@ export async function createNewFamily({
     }
     for (const m of legacy.milestones) {
       const id = m.id || createId('mile');
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'milestones', id),
         data: stripUndefined({ ...m, id, familyId, updatedAt: nowIso }),
@@ -464,7 +451,7 @@ export async function createNewFamily({
     }
     for (const evt of legacy.calendarEvents) {
       const id = evt.id || createId('evt');
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'events', id),
         data: stripUndefined({ ...evt, id, familyId, updatedAt: nowIso }),
@@ -472,7 +459,7 @@ export async function createNewFamily({
     }
     for (const v of legacy.vaccinations || []) {
       const id = v.id || createId('vacrec');
-      ops.push({
+      subOps.push({
         type: 'set',
         ref: doc(db, 'families', familyId, 'vaccinations', id),
         data: stripUndefined({ ...v, id, familyId, updatedAt: nowIso }),
@@ -480,7 +467,7 @@ export async function createNewFamily({
     }
   } else {
     const babyId = createId('baby');
-    ops.push({
+    subOps.push({
       type: 'set',
       ref: doc(db, 'families', familyId, 'babies', babyId),
       data: {
@@ -503,7 +490,19 @@ export async function createNewFamily({
     });
   }
 
-  await commitOperationsInBatches(db, ops);
+  await commitOperationsInBatches(db, subOps);
+
+  // 3단계: 가족 문서와 첫 아기 문서가 모두 준비된 뒤 users/{uid}.familyId 기록
+  await setDoc(
+    doc(db, 'users', uid),
+    {
+      displayName: displayName || trimmedRole,
+      familyId,
+      role: trimmedRole,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
 
   // 이관 완료 시 중복 이관 방지를 위해 로컬 데이터 정리
   if (migrateLocal && legacy) {
@@ -528,9 +527,6 @@ export async function createOrRegenerateInviteCode({ familyId, uid, previousCode
   const nowIso = new Date(nowMs).toISOString();
 
   const batch = writeBatch(db);
-  if (previousCode && previousCode !== code) {
-    batch.delete(doc(db, 'invites', previousCode));
-  }
   batch.set(doc(db, 'invites', code), {
     familyId,
     createdBy: uid,
@@ -544,6 +540,15 @@ export async function createOrRegenerateInviteCode({ familyId, uid, previousCode
   });
 
   await batch.commit();
+
+  // 이전 초대 코드는 새 코드 발급이 성공한 뒤 안전하게 정리
+  if (previousCode && previousCode !== code) {
+    try {
+      await deleteDoc(doc(db, 'invites', previousCode));
+    } catch {
+      // 이미 삭제되었거나 권한이 없는 경우 무시
+    }
+  }
   return { code, expiresAtIso };
 }
 
@@ -628,9 +633,9 @@ export function subscribeFamilyData(familyId, onStateUpdate, onError) {
     members: [],
   };
 
-  let loadedCount = 0;
+  let familyLoaded = false;
+  let babiesLoaded = false;
   const emit = () => {
-    loadedCount += 1;
     onStateUpdate({
       family: snapshotStore.family,
       babies: snapshotStore.babies,
@@ -641,7 +646,7 @@ export function subscribeFamilyData(familyId, onStateUpdate, onError) {
       milestones: snapshotStore.milestones,
       vaccinations: snapshotStore.vaccinations,
       albums: snapshotStore.albums,
-      initialLoaded: loadedCount >= 2,
+      initialLoaded: familyLoaded && babiesLoaded,
     });
   };
 
@@ -667,6 +672,7 @@ export function subscribeFamilyData(familyId, onStateUpdate, onError) {
           snapshotStore.family = null;
           snapshotStore.members = [];
         }
+        familyLoaded = true;
         emit();
       },
       handleErr('family')
@@ -677,6 +683,7 @@ export function subscribeFamilyData(familyId, onStateUpdate, onError) {
         snapshotStore.babies = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+        babiesLoaded = true;
         emit();
       },
       handleErr('babies')

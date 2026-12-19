@@ -201,22 +201,34 @@ export default function App() {
 
   /* ---- Auth / Family Entry Handlers ---- */
   const handleCreateCloudFamily = async (payload) => {
-    await storage.createNewFamily({
+    const { familyId } = await storage.createNewFamily({
       uid: authUser.uid,
       displayName: authUser.displayName || '',
       ...payload,
     });
+    setUserProfile((prev) => ({
+      ...(prev || {}),
+      familyId,
+      role: payload.role || '엄마',
+      displayName: authUser.displayName || '',
+    }));
     clearInviteCodeFromUrl();
     setPendingInviteCode('');
   };
 
   const handleJoinCloudFamily = async ({ code, role }) => {
-    await storage.joinFamilyWithInviteCode({
+    const { familyId } = await storage.joinFamilyWithInviteCode({
       code,
       uid: authUser.uid,
       displayName: authUser.displayName || '',
       role,
     });
+    setUserProfile((prev) => ({
+      ...(prev || {}),
+      familyId,
+      role: role || '아빠',
+      displayName: authUser.displayName || '',
+    }));
     clearInviteCodeFromUrl();
     setPendingInviteCode('');
   };
