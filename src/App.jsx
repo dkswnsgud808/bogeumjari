@@ -392,7 +392,7 @@ export default function App() {
     if (!isFirebaseMode && state) setAppState(state);
     showToast({
       title: '가족 일정을 저장했어요',
-      summary: `${record.date} ${record.title}`,
+      summary: `${record.date}${record.endDate ? ` ~ ${record.endDate}` : ''} ${record.title}`,
       intent: 'calendar',
       recordId: record.id,
       record,

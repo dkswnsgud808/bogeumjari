@@ -40,6 +40,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
       setForm({
         title: record.title || '',
         date: record.date || '',
+        endDate: record.endDate || '',
         time: record.time || '',
         memberIds: Array.isArray(record.memberIds) ? record.memberIds : [],
         memo: record.memo || '',
@@ -99,6 +100,7 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
       onSave(intent, record.id, {
         title: form.title.trim(),
         date: form.date,
+        endDate: form.endDate && form.endDate > form.date ? form.endDate : '',
         time: form.time || '',
         memberIds: form.memberIds || [],
         memo: form.memo,
@@ -302,28 +304,47 @@ export default function QuickEditModal({ target, members, onSave, onClose }) {
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-ink-600 mb-1">
-                    날짜
+                  <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
+                    시작일
                   </label>
                   <input
                     type="date"
                     value={form.date || ''}
-                    onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setForm((p) => ({
+                        ...p,
+                        date: v,
+                        endDate: p.endDate && p.endDate < v ? '' : p.endDate,
+                      }));
+                    }}
                     required
-                    className="w-full rounded-xl border border-peach-100 bg-cream px-3 py-2.5 text-sm text-ink-900"
+                    className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-ink-600 mb-1">
-                    시간 (선택)
+                  <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
+                    종료일 (선택)
                   </label>
                   <input
-                    type="time"
-                    value={form.time || ''}
-                    onChange={(e) => setForm((p) => ({ ...p, time: e.target.value }))}
-                    className="w-full rounded-xl border border-peach-100 bg-cream px-3 py-2.5 text-sm text-ink-900"
+                    type="date"
+                    value={form.endDate || ''}
+                    min={form.date || undefined}
+                    onChange={(e) => setForm((p) => ({ ...p, endDate: e.target.value }))}
+                    className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink-600 dark:text-[#C9BBB4] mb-1">
+                  시간 (선택)
+                </label>
+                <input
+                  type="time"
+                  value={form.time || ''}
+                  onChange={(e) => setForm((p) => ({ ...p, time: e.target.value }))}
+                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-cream dark:bg-[#1C1817] px-3 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-ink-600 mb-1.5">

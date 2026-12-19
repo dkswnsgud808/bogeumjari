@@ -62,9 +62,33 @@ console.log('1) Voice parser — 5 required prompt examples');
   const r4 = parseNaturalInput('12월 21일 아빠 스키캠프', { now: fixedNow, members: sampleMembers });
   assert.equal(r4.intent, 'calendar');
   assert.equal(r4.data.date, '2026-12-21');
+  assert.equal(r4.data.endDate, '');
   assert.ok(r4.data.memberNames.includes('아빠'));
   assert.ok(r4.data.memberIds.includes('mem_dad'));
   assert.ok(r4.data.title.includes('스키캠프'));
+
+  const rRangeSameMonth = parseNaturalInput('12월 21일부터 23일까지 아빠 스키캠프', { now: fixedNow, members: sampleMembers });
+  assert.equal(rRangeSameMonth.intent, 'calendar');
+  assert.equal(rRangeSameMonth.data.date, '2026-12-21');
+  assert.equal(rRangeSameMonth.data.endDate, '2026-12-23');
+  assert.equal(rRangeSameMonth.data.title, '아빠 스키캠프');
+  assert.ok(rRangeSameMonth.data.memberNames.includes('아빠'));
+  assert.ok(rRangeSameMonth.summary.includes('2026-12-21 ~ 2026-12-23'));
+
+  const rRangeTilde = parseNaturalInput('12월 21일~23일 가족 여행', { now: fixedNow, members: sampleMembers });
+  assert.equal(rRangeTilde.intent, 'calendar');
+  assert.equal(rRangeTilde.data.date, '2026-12-21');
+  assert.equal(rRangeTilde.data.endDate, '2026-12-23');
+
+  const rRangeCrossYear = parseNaturalInput('12월 29일부터 1월 2일까지 연말 여행', { now: fixedNow, members: sampleMembers });
+  assert.equal(rRangeCrossYear.intent, 'calendar');
+  assert.equal(rRangeCrossYear.data.date, '2026-12-29');
+  assert.equal(rRangeCrossYear.data.endDate, '2027-01-02');
+
+  const rRangeNights = parseNaturalInput('12월 21일부터 2박 3일 캠핑', { now: fixedNow, members: sampleMembers });
+  assert.equal(rRangeNights.intent, 'calendar');
+  assert.equal(rRangeNights.data.date, '2026-12-21');
+  assert.equal(rRangeNights.data.endDate, '2026-12-23');
 
   const r5 = parseNaturalInput('오늘 첫 뒤집기 성공', { now: fixedNow, members: sampleMembers });
   assert.equal(r5.intent, 'milestone');
@@ -177,6 +201,16 @@ console.log('5) storageService — CRUD, vaccinations, legacy detection, backup 
 
   const dUpd = storage.updateDiaper(dRes.record.id, { amount: '적음' });
   assert.equal(dUpd.record.amount, '적음');
+
+  const eRes = storage.addCalendarEvent({
+    title: '아빠 스키캠프',
+    date: '2026-12-21',
+    endDate: '2026-12-23',
+  });
+  assert.equal(eRes.record.date, '2026-12-21');
+  assert.equal(eRes.record.endDate, '2026-12-23');
+  const eUpd = storage.updateCalendarEvent(eRes.record.id, { endDate: '2026-12-24' });
+  assert.equal(eUpd.record.endDate, '2026-12-24');
 
   const vRes = storage.toggleVaccinationRecord({
     babyId,

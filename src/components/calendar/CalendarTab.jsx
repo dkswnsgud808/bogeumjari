@@ -8,9 +8,43 @@ import {
   X,
   Calendar as CalendarIcon,
 } from 'lucide-react';
-import { formatDateDot, toLocalDateString } from '../../utils/dateUtils.js';
+import { formatDateDot, parseLocalDate, toLocalDateString } from '../../utils/dateUtils.js';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+/**
+ * 시작일(date)부터 종료일(endDate)까지의 모든 YYYY-MM-DD 배열을 반환합니다.
+ */
+function expandEventDateStrings(evt, maxDays = 60) {
+  if (!evt?.date) return [];
+  const start = parseLocalDate(evt.date);
+  if (!start) return [evt.date];
+  const end = evt.endDate && evt.endDate > evt.date ? parseLocalDate(evt.endDate) : null;
+  if (!end) return [evt.date];
+
+  const dates = [];
+  const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  for (let i = 0; i < maxDays && cursor.getTime() <= end.getTime(); i += 1) {
+    dates.push(toLocalDateString(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dates;
+}
+
+function getEventDurationDays(evt) {
+  if (!evt?.date || !evt?.endDate || evt.endDate <= evt.date) return 1;
+  const s = parseLocalDate(evt.date);
+  const e = parseLocalDate(evt.endDate);
+  if (!s || !e) return 1;
+  return Math.max(1, Math.round((e.getTime() - s.getTime()) / 86400000) + 1);
+}
+
+function formatShortPeriod(evt) {
+  if (!evt?.date || !evt?.endDate || evt.endDate <= evt.date) return '';
+  const [, sm, sd] = evt.date.split('-');
+  const [, em, ed] = evt.endDate.split('-');
+  return `${Number(sm)}.${Number(sd)} ~ ${Number(em)}.${Number(ed)} (${getEventDurationDays(evt)}일)`;
+}
 
 export default function CalendarTab({
   members,
@@ -28,6 +62,7 @@ export default function CalendarTab({
 
   // Add form state
   const [title, setTitle] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [time, setTime] = useState('');
   const [memo, setMemo] = useState('');
   const [memberIds, setMemberIds] = useState([]);
@@ -46,9 +81,11 @@ export default function CalendarTab({
   const eventsByDate = useMemo(() => {
     const map = new Map();
     for (const evt of filteredEvents) {
-      if (!evt.date) continue;
-      if (!map.has(evt.date)) map.set(evt.date, []);
-      map.get(evt.date).push(evt);
+      const spanDates = expandEventDateStrings(evt);
+      for (const dateKey of spanDates) {
+        if (!map.has(dateKey)) map.set(dateKey, []);
+        map.get(dateKey).push(evt);
+      }
     }
     for (const list of map.values()) {
       list.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
@@ -104,12 +141,14 @@ export default function CalendarTab({
     onAddCalendarEvent({
       title: title.trim(),
       date: selectedDate,
+      endDate: endDate && endDate > selectedDate ? endDate : '',
       time,
       memberIds,
       memo: memo.trim(),
       source: 'manual',
     });
     setTitle('');
+    setEndDate('');
     setTime('');
     setMemo('');
     setMemberIds([]);
@@ -275,7 +314,7 @@ export default function CalendarTab({
                 {formatDateDot(selectedDate)} 일정
               </h3>
               <p className="text-[10px] text-ink-400 dark:text-[#8E7F79]">
-                음성으로도 &ldquo;12월 21일 아빠 스키캠프&rdquo;처럼 등록 가능
+                예: &ldquo;12월 21일부터 23일까지 아빠 스키캠프&rdquo;
               </p>
             </div>
           </div>
@@ -304,19 +343,40 @@ export default function CalendarTab({
               className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3.5 py-2.5 text-sm text-ink-900 dark:text-[#F5ECE7]"
             />
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
-              />
-              <input
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
-              />
+              <div>
+                <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
+                  시작일
+                </label>
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setSelectedDate(v);
+                    if (endDate && endDate < v) setEndDate('');
+                  }}
+                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-ink-400 dark:text-[#8E7F79] mb-1">
+                  종료일 (선택)
+                </label>
+                <input
+                  type="date"
+                  value={endDate}
+                  min={selectedDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+                />
+              </div>
             </div>
+            <input
+              type="time"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+              className="w-full rounded-xl border border-peach-100 dark:border-[#3D3330] bg-white dark:bg-[#241F1D] px-3 py-2 text-xs text-ink-900 dark:text-[#F5ECE7]"
+            />
             <div className="flex flex-wrap gap-1.5">
               {members.map((m) => {
                 const selected = memberIds.includes(m.id);
@@ -372,6 +432,11 @@ export default function CalendarTab({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      {evt.endDate && evt.endDate > evt.date && (
+                        <span className="text-[10px] font-bold text-peach-600 dark:text-peach-300 bg-peach-50 dark:bg-[#382623] px-2 py-0.5 rounded-full">
+                          {formatShortPeriod(evt)}
+                        </span>
+                      )}
                       {evt.time && (
                         <span className="text-[10px] font-bold text-sky-600 dark:text-sky-300 bg-sky-50 dark:bg-[#1E2E3D] px-2 py-0.5 rounded-full">
                           {evt.time}

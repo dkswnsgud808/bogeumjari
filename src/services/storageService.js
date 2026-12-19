@@ -1342,6 +1342,10 @@ export function addCalendarEvent(input, membersListOverride = null) {
     ? input.memberNames
     : memberIds.map((id) => memberPool.find((m) => m.id === id)?.name).filter(Boolean);
 
+  const eventDate = input.date || now.slice(0, 10);
+  const rawEndDate = input.endDate || '';
+  const endDate = rawEndDate && rawEndDate > eventDate ? rawEndDate : '';
+
   const record = {
     id: createId('evt'),
     familyId: ensureFamilyId(state),
@@ -1349,7 +1353,8 @@ export function addCalendarEvent(input, membersListOverride = null) {
     author,
     authorMemberId,
     title: (input.title || '').trim(),
-    date: input.date || now.slice(0, 10),
+    date: eventDate,
+    endDate,
     time: input.time || '',
     memberIds,
     memberNames,
@@ -1382,12 +1387,19 @@ export function updateCalendarEvent(id, patch, membersListOverride = null) {
         : patch.memberIds && memberPool.length > 0
         ? patch.memberIds.map((mid) => memberPool.find((m) => m.id === mid)?.name).filter(Boolean)
         : undefined;
+    const nextEndDate =
+      patch.endDate !== undefined
+        ? patch.endDate && (!patch.date || patch.endDate > patch.date)
+          ? patch.endDate
+          : ''
+        : undefined;
     updateDoc(
       doc(db, 'families', runtimeContext.familyId, 'events', id),
       stripUndefined({
         ...patch,
         title: patch.title !== undefined ? patch.title.trim() : undefined,
         memo: patch.memo !== undefined ? patch.memo.trim() : undefined,
+        endDate: nextEndDate,
         memberNames,
         updatedAt: now,
       })
@@ -1404,9 +1416,14 @@ export function updateCalendarEvent(id, patch, membersListOverride = null) {
       patch.memberNames !== undefined
         ? patch.memberNames
         : memberIds.map((mid) => state.members.find((m) => m.id === mid)?.name).filter(Boolean);
+    const nextDate = patch.date ?? item.date;
+    const rawEnd = patch.endDate !== undefined ? patch.endDate : item.endDate || '';
+    const nextEndDate = rawEnd && rawEnd > nextDate ? rawEnd : '';
     updatedRecord = {
       ...item,
       ...patch,
+      date: nextDate,
+      endDate: nextEndDate,
       title: patch.title !== undefined ? patch.title.trim() : item.title,
       memo: patch.memo !== undefined ? patch.memo.trim() : item.memo,
       memberIds,

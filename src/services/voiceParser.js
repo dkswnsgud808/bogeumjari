@@ -134,6 +134,122 @@ function extractDate(text, now) {
   return { date: toLocalDateString(base), token: '', explicit: false };
 }
 
+function resolveMonthDayDate(month, day, now, baseYear = null) {
+  let year = baseYear !== null ? baseYear : now.getFullYear();
+  const candidate = new Date(year, month - 1, day);
+  if (baseYear === null) {
+    const nowMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diffDays = Math.round((candidate.getTime() - nowMidnight.getTime()) / 86400000);
+    // 기준일보다 180일 이상 과거인 날짜(예: 12월에 '1월 5일')는 내년으로 보정
+    if (diffDays < -180) {
+      year += 1;
+    }
+  }
+  return new Date(year, month - 1, day);
+}
+
+/**
+ * 날짜 범위 추출:
+ * - "12월 21일부터 12월 23일까지", "12월 29일~1월 2일"
+ * - "12월 21일부터 23일까지", "12월 21일~23일", "12월 21~23일"
+ * - "내일부터 모레까지", "오늘부터 글피까지"
+ * - "12월 21일부터 2박 3일", "12월 21일부터 3일간"
+ */
+function extractDateRange(text, now) {
+  // 1. M월 D일 ~ M월 D일 (월/일 ~ 월/일)
+  const mdToMd =
+    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:부터|에서|~|-|–|—))\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:까지|동안))?/.exec(
+      text
+    );
+  if (mdToMd) {
+    const sm = Number(mdToMd[1]);
+    const sd = Number(mdToMd[2]);
+    const em = Number(mdToMd[3]);
+    const ed = Number(mdToMd[4]);
+    const startObj = resolveMonthDayDate(sm, sd, now);
+    let endObj = new Date(startObj.getFullYear(), em - 1, ed);
+    if (endObj.getTime() < startObj.getTime()) {
+      endObj = new Date(startObj.getFullYear() + 1, em - 1, ed);
+    }
+    return {
+      date: toLocalDateString(startObj),
+      endDate: toLocalDateString(endObj) > toLocalDateString(startObj) ? toLocalDateString(endObj) : '',
+      token: mdToMd[0],
+      explicit: true,
+    };
+  }
+
+  // 2. M월 D일 ~ D일 (같은 달: "12월 21일부터 23일까지", "12월 21~23일")
+  const mdToD =
+    /(\d{1,2})\s*월\s*(\d{1,2})\s*일?(?:\s*(?:부터|에서|~|-|–|—))\s*(\d{1,2})\s*일?(?!\s*(?:월|간|박|동안|후|전|시|분))(?:\s*(?:까지|동안))?/.exec(
+      text
+    );
+  if (mdToD) {
+    const sm = Number(mdToD[1]);
+    const sd = Number(mdToD[2]);
+    const ed = Number(mdToD[3]);
+    const startObj = resolveMonthDayDate(sm, sd, now);
+    let endObj = new Date(startObj.getFullYear(), sm - 1, ed);
+    // 종료일이 시작일보다 작으면 다음 달로 보정 (예: 12월 30일부터 2일까지)
+    if (endObj.getTime() < startObj.getTime()) {
+      endObj = new Date(startObj.getFullYear(), sm, ed);
+    }
+    return {
+      date: toLocalDateString(startObj),
+      endDate: toLocalDateString(endObj) > toLocalDateString(startObj) ? toLocalDateString(endObj) : '',
+      token: mdToD[0],
+      explicit: true,
+    };
+  }
+
+  // 3. 상대 날짜 범위: "오늘부터 모레까지", "내일~글피"
+  const relOffsets = { 오늘: 0, 내일: 1, 모레: 2, 글피: 3, 어제: -1 };
+  const relRange = /(어제|오늘|내일|모레|글피)\s*(?:부터|에서|~|-|–|—)\s*(오늘|내일|모레|글피)(?:\s*까지)?/.exec(text);
+  if (relRange) {
+    const sDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + relOffsets[relRange[1]]);
+    const eDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + relOffsets[relRange[2]]);
+    if (eDate.getTime() >= sDate.getTime()) {
+      return {
+        date: toLocalDateString(sDate),
+        endDate: toLocalDateString(eDate) > toLocalDateString(sDate) ? toLocalDateString(eDate) : '',
+        token: relRange[0],
+        explicit: true,
+      };
+    }
+  }
+
+  // 4. 시작일 + "N박 M일" 또는 "N일간" (예: "12월 21일부터 2박 3일", "내일부터 3일간")
+  const single = extractDate(text, now);
+  const nightsMatch = /(\d{1,2})\s*박\s*(\d{1,2})\s*일/.exec(text);
+  if (nightsMatch && (single.explicit || /오늘/.test(text))) {
+    const nights = Number(nightsMatch[1]);
+    const [sy, sm, sd] = single.date.split('-').map(Number);
+    const endObj = new Date(sy, sm - 1, sd + nights);
+    return {
+      date: single.date,
+      endDate: nights > 0 ? toLocalDateString(endObj) : '',
+      token: single.token ? single.token : '',
+      explicit: true,
+    };
+  }
+  const daysSpanMatch = /(?:부터\s*)?(\d{1,2})\s*일\s*(?:간|동안)/.exec(text);
+  if (daysSpanMatch && (single.explicit || /오늘/.test(text))) {
+    const span = Number(daysSpanMatch[1]);
+    if (span > 1) {
+      const [sy, sm, sd] = single.date.split('-').map(Number);
+      const endObj = new Date(sy, sm - 1, sd + (span - 1));
+      return {
+        date: single.date,
+        endDate: toLocalDateString(endObj),
+        token: single.token ? single.token : '',
+        explicit: true,
+      };
+    }
+  }
+
+  return { ...single, endDate: '' };
+}
+
 /**
  * 소요 시간(분) 추출
  */
@@ -196,7 +312,7 @@ export function parseNaturalInput(rawText, context = {}) {
     };
   }
 
-  const dateInfo = extractDate(text, now);
+  const dateInfo = extractDateRange(text, now);
   const timeInfo = extractDateTime(text, now);
   const duration = extractDurationMinutes(text);
   const volumeMl = extractVolumeMl(text);
@@ -324,9 +440,10 @@ export function parseNaturalInput(rawText, context = {}) {
     if (dateInfo.token) {
       title = title.replace(dateInfo.token, ' ');
     }
-    // 명시적 시각 토큰이 있다면 제목에서 정리
+    // 명시적 시각 토큰 및 잔여 조사("부터", "까지") 정리
     title = title
       .replace(/(오전|오후|새벽|저녁|밤|아침)?\s*\d{1,2}\s*시(?:\s*\d{1,2}\s*분|\s*반)?/g, ' ')
+      .replace(/^\s*(부터|까지|동안|에서)\s+/, ' ')
       .replace(/\s*(일정\s*등록|일정\s*추가|캘린더에\s*추가|등록해\s*줘|추가해\s*줘|저장해\s*줘|일정)$/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
@@ -339,15 +456,17 @@ export function parseNaturalInput(rawText, context = {}) {
     const memberIds = matchedMembers.map((m) => m.id);
     const memberTagText = memberNames.length > 0 ? ` [${memberNames.join(', ')}]` : '';
     const timeLabel = timeInfo.timeStr ? ` ${timeInfo.timeStr}` : '';
+    const rangeLabel = dateInfo.endDate ? `${dateInfo.date} ~ ${dateInfo.endDate}` : dateInfo.date;
 
     return {
       intent: 'calendar',
       confidence: dateInfo.explicit && matchedMembers.length > 0 ? 0.95 : 0.82,
       rawText: text,
-      summary: `일정 · ${dateInfo.date}${timeLabel} ${title}${memberTagText}`,
+      summary: `일정 · ${rangeLabel}${timeLabel} ${title}${memberTagText}`,
       data: {
         title,
         date: dateInfo.date,
+        endDate: dateInfo.endDate || '',
         time: timeInfo.timeStr,
         memberIds,
         memberNames,
