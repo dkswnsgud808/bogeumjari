@@ -54,7 +54,21 @@ export default function App() {
   const [cloudLoading, setCloudLoading] = useState(false);
 
   // UI State
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      return window.sessionStorage?.getItem('bogeumjari_active_tab') || 'home';
+    } catch {
+      return 'home';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      window.sessionStorage?.setItem('bogeumjari_active_tab', activeTab);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeTab]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
   const [toast, setToast] = useState(null);

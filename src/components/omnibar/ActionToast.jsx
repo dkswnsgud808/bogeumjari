@@ -27,7 +27,7 @@ export default function ActionToast({ toast, onEdit, onUndo, onDismiss }) {
   const isInfo = toast.kind === 'info' || toast.kind === 'warning';
 
   return (
-    <div className="fixed bottom-[152px] left-1/2 -translate-x-1/2 z-40 w-full max-w-md px-4 pointer-events-none">
+    <div className="fixed bottom-[152px] left-1/2 -translate-x-1/2 z-[55] w-full max-w-md px-4 pointer-events-none">
       <div
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
