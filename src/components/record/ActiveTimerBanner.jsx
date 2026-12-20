@@ -4,6 +4,7 @@ import { formatStopwatch } from '../../utils/dateUtils.js';
 
 export default function ActiveTimerBanner({
   activeTimer,
+  pauseTick = false,
   onPauseResume,
   onFinish,
   onCancel,
@@ -13,11 +14,11 @@ export default function ActiveTimerBanner({
   const isRunning = activeTimer && !activeTimer.pausedAt;
 
   useEffect(() => {
-    if (!isRunning) return undefined;
+    if (!isRunning || pauseTick) return undefined;
     setTick(Date.now());
     const id = window.setInterval(() => setTick(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [isRunning]);
+  }, [isRunning, pauseTick]);
 
   if (!activeTimer) return null;
 

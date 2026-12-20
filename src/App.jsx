@@ -58,6 +58,7 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState('general');
   const [toast, setToast] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
 
   const isFirebaseMode = firebaseReady && Boolean(authUser) && Boolean(userProfile?.familyId);
 
@@ -813,6 +814,7 @@ export default function App() {
         {currentBabyTimer && activeTab !== 'record' && (
           <ActiveTimerBanner
             activeTimer={currentBabyTimer}
+            pauseTick={isVoiceListening}
             onPauseResume={handlePauseResumeTimer}
             onFinish={() => handleStopAndSaveBreastTimer('timer')}
             onCancel={() => handleSaveTimer(null)}
@@ -892,6 +894,7 @@ export default function App() {
             <RecordTab
               activeBabyId={activeBaby?.id}
               activeTimer={appState.activeTimer}
+              pauseTimerTick={isVoiceListening}
               feedings={babyFeedings}
               diapers={babyDiapers}
               onSaveTimer={handleSaveTimer}
@@ -943,6 +946,8 @@ export default function App() {
         <VoiceOmnibar
           activeTimer={currentBabyTimer}
           onQuickStopTimer={() => handleStopAndSaveBreastTimer('voice')}
+          onQuickSwitchTimer={() => handleStartBreastTimer('toggle', 'voice')}
+          onListeningChange={setIsVoiceListening}
           onSubmitText={handleOmnibarSubmit}
         />
 

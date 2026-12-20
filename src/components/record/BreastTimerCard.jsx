@@ -5,6 +5,7 @@ import { formatStopwatch } from '../../utils/dateUtils.js';
 export default function BreastTimerCard({
   activeBabyId,
   activeTimer,
+  pauseTick = false,
   onSaveTimer,
   onCompleteTimer,
 }) {
@@ -14,11 +15,11 @@ export default function BreastTimerCard({
   const isRunning = isForCurrentBaby && !activeTimer.pausedAt;
 
   useEffect(() => {
-    if (!isRunning) return undefined;
+    if (!isRunning || pauseTick) return undefined;
     setTick(Date.now());
     const id = window.setInterval(() => setTick(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [isRunning]);
+  }, [isRunning, pauseTick]);
 
   const elapsedMs = isForCurrentBaby
     ? (activeTimer.accumulatedMs || 0) +
