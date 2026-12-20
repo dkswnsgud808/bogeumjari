@@ -1,5 +1,5 @@
 // 보금자리 PWA Service Worker (GitHub Pages 서브 경로 안전, Network-First)
-const CACHE_NAME = 'bogeumjari-shell-v9';
+const CACHE_NAME = 'bogeumjari-shell-v10';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
