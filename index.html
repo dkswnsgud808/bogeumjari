@@ -22,6 +22,13 @@
       rel="stylesheet"
     />
     <title>보금자리 · 우리 가족 육아 수첩</title>
+    <script>
+      try {
+        if (localStorage.getItem('bogeumjari_theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

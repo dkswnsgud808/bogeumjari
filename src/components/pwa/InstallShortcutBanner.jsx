@@ -94,9 +94,6 @@ export function InstallGuideModal({ open, platform, onClose }) {
                 를 누르면 앱처럼 열 수 있어요!
               </li>
             </ol>
-            <p className="mt-2 text-[11px] text-sky-700 dark:text-sky-300 leading-relaxed">
-              * 아이폰 홈 화면 앱에서는 애플 정책상 <strong>키보드 우측 하단 🎙️ 받아쓰기 자동기록 모드</strong>가 기본 활성화되어 권한 팝업 없이 연속 음성 기록이 가능합니다.
-            </p>
           </div>
         </div>
 

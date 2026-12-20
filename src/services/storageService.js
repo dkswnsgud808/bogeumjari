@@ -19,6 +19,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  waitForPendingWrites,
   writeBatch,
 } from 'firebase/firestore';
 import { createId } from '../utils/idUtils.js';
@@ -77,6 +78,28 @@ export function configureStorageContext(patch = {}) {
 
 export function getStorageContext() {
   return runtimeContext;
+}
+
+/**
+ * 진행 중인 Firestore 쓰기가 서버/로컬 큐에 완전히 반영될 때까지 대기합니다 (최대 timeoutMs).
+ */
+export async function flushPendingWrites(timeoutMs = 2200) {
+  if (!isFirebaseMode()) return;
+  const instances = getFirebaseInstances();
+  if (!instances?.db) return;
+  let timerId = null;
+  try {
+    await Promise.race([
+      waitForPendingWrites(instances.db),
+      new Promise((resolve) => {
+        timerId = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    // ignore flush errors
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
 }
 
 export function createEmptyState() {

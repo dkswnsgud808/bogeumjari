@@ -34,27 +34,52 @@ import ActionToast from './components/omnibar/ActionToast.jsx';
 import QuickEditModal from './components/omnibar/QuickEditModal.jsx';
 import SettingsModal from './components/settings/SettingsModal.jsx';
 
+const WARM_SNAPSHOT_KEY = 'bogeumjari_warm_snapshot_v1';
+
+function consumeWarmSnapshot() {
+  if (typeof window === 'undefined' || !window.sessionStorage) return null;
+  try {
+    const raw = window.sessionStorage.getItem(WARM_SNAPSHOT_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(WARM_SNAPSHOT_KEY);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.ts || Date.now() - parsed.ts > 15000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const { isDark, setTheme, toggleTheme } = useTheme();
   const pwaInstall = usePwaInstall();
   const firebaseReady = useMemo(() => isFirebaseConfigured(), []);
+  const [initialWarm] = useState(() => consumeWarmSnapshot());
+  const prevUidRef = useRef(initialWarm?.authUser?.uid || null);
 
   // Auth & Family Routing State
-  const [authReady, setAuthReady] = useState(!firebaseReady);
-  const [authUser, setAuthUser] = useState(null);
-  const [userProfile, setUserProfile] = useState(null);
-  const [profileLoaded, setProfileLoaded] = useState(!firebaseReady);
+  const [sdkAuthReady, setSdkAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(() => Boolean(initialWarm) || !firebaseReady);
+  const [authUser, setAuthUser] = useState(() => initialWarm?.authUser || null);
+  const [userProfile, setAuthUserProfile] = useState(() => initialWarm?.userProfile || null);
+  const setUserProfile = setAuthUserProfile;
+  const [profileLoaded, setProfileLoaded] = useState(() => Boolean(initialWarm) || !firebaseReady);
   const [pendingInviteCode, setPendingInviteCode] = useState(() => getInviteCodeFromUrl());
-  const [localFallbackActive, setLocalFallbackActive] = useState(!firebaseReady);
+  const [localFallbackActive, setLocalFallbackActive] = useState(
+    () => Boolean(initialWarm?.localFallbackActive) || !firebaseReady
+  );
 
   // App Data State
-  const [appState, setAppState] = useState(() =>
-    firebaseReady ? storage.createEmptyState() : storage.loadAppState()
-  );
+  const [appState, setAppState] = useState(() => {
+    if (initialWarm?.appState) return initialWarm.appState;
+    return firebaseReady ? storage.createEmptyState() : storage.loadAppState();
+  });
   const [cloudLoading, setCloudLoading] = useState(false);
 
   // UI State
   const [activeTab, setActiveTab] = useState(() => {
+    if (initialWarm?.activeTab) return initialWarm.activeTab;
     try {
       return window.sessionStorage?.getItem('bogeumjari_active_tab') || 'home';
     } catch {
@@ -71,15 +96,17 @@ export default function App() {
   }, [activeTab]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState('general');
-  const [toast, setToast] = useState(null);
+  const [toast, setToast] = useState(() => initialWarm?.toast || null);
   const [editTarget, setEditTarget] = useState(null);
   const voiceOmnibarRef = useRef(null);
-  const [timerMinimized, setTimerMinimized] = useState(false);
+  const [timerMinimized, setTimerMinimized] = useState(() => Boolean(initialWarm?.timerMinimized));
   const [timerVoiceState, setTimerVoiceState] = useState({
     micStatus: 'paused',
     liveTranscript: '',
     micHint: '',
   });
+  const [iosMicUsed, setIosMicUsed] = useState(false);
+  const [iosVoiceBusy, setIosVoiceBusy] = useState(false);
 
   const isFirebaseMode = firebaseReady && Boolean(authUser) && Boolean(userProfile?.familyId);
 
@@ -89,10 +116,13 @@ export default function App() {
     return subscribeAuthState((user) => {
       setAuthUser(user);
       setAuthReady(true);
+      setSdkAuthReady(true);
       if (!user) {
+        prevUidRef.current = null;
         setUserProfile(null);
         setProfileLoaded(true);
-      } else {
+      } else if (prevUidRef.current !== user.uid) {
+        prevUidRef.current = user.uid;
         setProfileLoaded(false);
       }
     });
@@ -100,12 +130,12 @@ export default function App() {
 
   // 2) Subscribe users/{uid} profile after Google login
   useEffect(() => {
-    if (!firebaseReady || !authUser) return undefined;
+    if (!firebaseReady || !sdkAuthReady || !authUser) return undefined;
     return subscribeUserProfile(authUser.uid, (profile) => {
       setUserProfile(profile);
       setProfileLoaded(true);
     });
-  }, [firebaseReady, authUser]);
+  }, [firebaseReady, sdkAuthReady, authUser]);
 
   // 3) Subscribe families/{familyId} & all subcollections when familyId exists
   useEffect(() => {
@@ -115,7 +145,6 @@ export default function App() {
     }
 
     const familyId = userProfile.familyId;
-    setCloudLoading(true);
     storage.configureStorageContext({
       mode: 'firebase',
       familyId,
@@ -123,6 +152,12 @@ export default function App() {
       activeAuthorName: userProfile.role || authUser.displayName || '가족',
       activeAuthorMemberId: authUser.uid,
     });
+
+    if (!sdkAuthReady) {
+      return undefined;
+    }
+
+    setCloudLoading(true);
 
     const unsub = storage.subscribeFamilyData(
       familyId,
@@ -169,7 +204,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [isFirebaseMode, userProfile?.familyId, userProfile?.role, authUser?.uid, authUser?.displayName]);
+  }, [isFirebaseMode, sdkAuthReady, userProfile?.familyId, userProfile?.role, authUser?.uid, authUser?.displayName]);
 
   // Surface any Firestore write error visibly instead of failing silently
   useEffect(() => {
@@ -236,8 +271,93 @@ export default function App() {
   );
 
   const showToast = useCallback((payload) => {
-    setToast({ id: createId('toast'), durationMs: 3000, ...payload });
+    setToast({ id: createId('toast'), durationMs: 3000, createdAtMs: Date.now(), ...payload });
   }, []);
+
+  const prependRecordOptimistically = useCallback((intent, record) => {
+    if (!record?.id) return;
+    const keyMap = {
+      feeding: 'feedings',
+      diaper: 'diapers',
+      milestone: 'milestones',
+      calendar: 'calendarEvents',
+    };
+    const key = keyMap[intent];
+    if (!key) return;
+    setAppState((prev) => {
+      const list = Array.isArray(prev[key]) ? prev[key] : [];
+      if (list.some((item) => item.id === record.id)) return prev;
+      return { ...prev, [key]: [record, ...list] };
+    });
+  }, []);
+
+  // iOS WebKit 1회 제한(Document 단위 SpeechRecognition 버그)을 무깜빡임으로 초기화
+  const latestSnapshotRef = useRef({});
+  latestSnapshotRef.current = {
+    authUser,
+    userProfile,
+    localFallbackActive,
+    activeTab,
+    timerMinimized,
+    toast,
+    appState,
+    iosVoiceBusy,
+    editTarget,
+    settingsOpen,
+  };
+
+  useEffect(() => {
+    if (!iosMicUsed || iosVoiceBusy || editTarget || settingsOpen) return undefined;
+    let cancelled = false;
+    const timerId = window.setTimeout(async () => {
+      await storage.flushPendingWrites(2200);
+      if (cancelled) return;
+      const cur = latestSnapshotRef.current;
+      if (cur.iosVoiceBusy || cur.editTarget || cur.settingsOpen) return;
+      try {
+        let warmToast = null;
+        if (cur.toast) {
+          const elapsed = Date.now() - (cur.toast.createdAtMs || Date.now());
+          const remain = (cur.toast.durationMs || 3000) - elapsed;
+          if (remain > 600) {
+            warmToast = {
+              ...cur.toast,
+              durationMs: Math.max(1200, remain),
+              createdAtMs: Date.now(),
+            };
+          }
+        }
+        const snap = {
+          ts: Date.now(),
+          authUser: cur.authUser
+            ? {
+                uid: cur.authUser.uid,
+                displayName: cur.authUser.displayName || '',
+                email: cur.authUser.email || '',
+              }
+            : null,
+          userProfile: cur.userProfile,
+          localFallbackActive: cur.localFallbackActive,
+          activeTab: cur.activeTab,
+          timerMinimized: cur.timerMinimized,
+          toast: warmToast,
+          appState: {
+            ...cur.appState,
+            albums: [],
+          },
+        };
+        window.sessionStorage?.setItem(WARM_SNAPSHOT_KEY, JSON.stringify(snap));
+        window.location.reload();
+      } catch {
+        setIosMicUsed(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
+  }, [iosMicUsed, iosVoiceBusy, editTarget, settingsOpen]);
 
   const dismissToast = useCallback(() => setToast(null), []);
 
@@ -360,6 +480,7 @@ export default function App() {
   const handleAddFeeding = (input) => {
     const { state, record } = storage.addFeeding({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
+    else if (isFirebaseMode) prependRecordOptimistically('feeding', record);
     const label =
       record.type === 'formula'
         ? `분유 ${record.amountMl || 0}ml`
@@ -380,6 +501,7 @@ export default function App() {
   const handleAddDiaper = (input) => {
     const { state, record } = storage.addDiaper({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
+    else if (isFirebaseMode) prependRecordOptimistically('diaper', record);
     const amountText =
       record.amount === '많음' ? ' · 양 많음' : record.amount === '적음' ? ' · 양 적음' : '';
     showToast({
@@ -396,6 +518,7 @@ export default function App() {
   const handleAddMilestone = (input) => {
     const { state, record } = storage.addMilestone({ ...input, babyId: input.babyId || activeBaby?.id });
     if (!isFirebaseMode && state) setAppState(state);
+    else if (isFirebaseMode) prependRecordOptimistically('milestone', record);
     showToast({
       title: '마일스톤을 저장했어요',
       summary: `${record.title} (${record.date})`,
@@ -413,6 +536,7 @@ export default function App() {
       appState.members
     );
     if (!isFirebaseMode && state) setAppState(state);
+    else if (isFirebaseMode) prependRecordOptimistically('calendar', record);
     showToast({
       title: '가족 일정을 저장했어요',
       summary: `${record.date}${record.endDate ? ` ~ ${record.endDate}` : ''} ${record.title}`,
@@ -719,6 +843,7 @@ export default function App() {
 
     if (result) {
       if (!isFirebaseMode && result.state) setAppState(result.state);
+      else if (isFirebaseMode) prependRecordOptimistically(parsed.intent, result.record);
       showToast({
         title: '이렇게 기록했어요',
         summary: parsed.summary,
@@ -1018,6 +1143,8 @@ export default function App() {
           onVoiceStateChange={setTimerVoiceState}
           onQuickStopTimer={() => handleStopAndSaveBreastTimer('voice')}
           onQuickSwitchTimer={() => handleStartBreastTimer('toggle', 'voice')}
+          onIosMicUsed={() => setIosMicUsed(true)}
+          onIosVoiceBusyChange={setIosVoiceBusy}
           onSubmitText={handleOmnibarSubmit}
         />
 

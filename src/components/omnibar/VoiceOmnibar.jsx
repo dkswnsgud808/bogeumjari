@@ -9,13 +9,8 @@ import {
   RotateCcw,
   Square,
   ArrowLeftRight,
-  RefreshCw,
-  Sparkles,
-  CheckCircle2,
 } from 'lucide-react';
 import { parseNaturalInput } from '../../services/voiceParser.js';
-
-const IOS_VOICE_PREF_KEY = 'bogeumjari_ios_voice_pref'; // 'dictation' | 'webspeech'
 
 const SAMPLE_PHRASES = [
   '왼쪽 모유수유 시작해',
@@ -47,46 +42,25 @@ function isIOSDevice() {
   );
 }
 
-function isStandaloneWebApp() {
-  if (typeof window === 'undefined') return false;
-  const iosStandalone = Boolean(window.navigator?.standalone);
-  const mediaStandalone =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(display-mode: standalone)').matches;
-  return iosStandalone || mediaStandalone;
-}
-
-function loadInitialIOSDictationPref(isIOS) {
-  if (!isIOS || typeof window === 'undefined') return false;
-  try {
-    const saved = window.localStorage?.getItem(IOS_VOICE_PREF_KEY);
-    if (saved === 'dictation') return true;
-    if (saved === 'webspeech') return false;
-  } catch {
-    // ignore storage read error
-  }
-  // 아이폰 바탕화면 설치 웹앱(Chrome/Safari WebClip)은 Apple WebKit 제약으로
-  // 웹 마이크가 매 실행 권한 팝업 + 2회차 무음 버그가 발생하므로 기본값을 끊김 없는 키보드 🎙️ 자동기록 모드로 설정
-  return isStandaloneWebApp();
-}
-
-/**
- * Safari 16.4+ Audio Session API를 녹음·재생 겸용으로 한 번 고정해 오디오 라우팅 드롭을 줄입니다.
- */
-function ensureIOSPlayAndRecordSession() {
+function activateIOSAudioSession() {
   if (typeof navigator === 'undefined' || !('audioSession' in navigator)) return;
   try {
-    if (navigator.audioSession.type !== 'play-and-record') {
-      navigator.audioSession.type = 'play-and-record';
-    }
+    navigator.audioSession.type = 'ambient';
+    navigator.audioSession.type = 'play-and-record';
   } catch {
-    // ignore unsupported audioSession setter
+    // ignore unsupported setter
   }
 }
 
-/**
- * 연속 인식 결과(fullText)에서 이미 처리한 앞부분(consumed)을 제거하고 새 발화 조각만 추출합니다.
- */
+function releaseIOSAudioSession() {
+  if (typeof navigator === 'undefined' || !('audioSession' in navigator)) return;
+  try {
+    navigator.audioSession.type = 'auto';
+  } catch {
+    // ignore unsupported setter
+  }
+}
+
 function extractDeltaText(fullText, consumedText) {
   const full = (fullText || '').trim();
   const consumed = (consumedText || '').trim();
@@ -124,6 +98,8 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     onVoiceStateChange = null,
     onQuickStopTimer = null,
     onQuickSwitchTimer = null,
+    onIosMicUsed = null,
+    onIosVoiceBusyChange = null,
   },
   ref
 ) {
@@ -136,17 +112,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const [lastErrorCode, setLastErrorCode] = useState('');
   const [showSlowStartHint, setShowSlowStartHint] = useState(false);
 
-  // iOS 바탕화면 웹앱(PWA) 또는 2회차 무음 버퍼 버그(WebKit Bug #317741) 시 키보드 받아쓰기 자동기록 모드 사용
-  const initialUseDictation = useMemo(() => loadInitialIOSDictationPref(isIOS), [isIOS]);
-  const [dictationVoiceMode, setDictationVoiceMode] = useState(false);
-  const [autoSubmitDictation, setAutoSubmitDictation] = useState(true);
-  const [iosWebSpeechDead, setIosWebSpeechDead] = useState(initialUseDictation);
-
   const recognitionRef = useRef(null);
   const liveInstancesRef = useRef(new Set());
   const isRunningRef = useRef(false);
-  const iosCallCountRef = useRef(0);
-  const iosWebSpeechDeadRef = useRef(initialUseDictation);
   const timerModeRef = useRef(false);
   const consumedTextRef = useRef('');
   const lastChunkRef = useRef('');
@@ -161,11 +129,11 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const autoRestartTimerRef = useRef(null);
   const stopFallbackTimerRef = useRef(null);
   const slowHintTimerRef = useRef(null);
-  const iosDeadMicDetectorRef = useRef(null);
-  const dictationAutoSaveTimerRef = useRef(null);
 
   const onSubmitTextRef = useRef(onSubmitText);
   const onVoiceStateChangeRef = useRef(onVoiceStateChange);
+  const onIosMicUsedRef = useRef(onIosMicUsed);
+  const onIosVoiceBusyChangeRef = useRef(onIosVoiceBusyChange);
   const activeTimerRef = useRef(activeTimer);
   const membersRef = useRef(members);
   const activeBabyNameRef = useRef(activeBabyName);
@@ -177,6 +145,14 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   useEffect(() => {
     onVoiceStateChangeRef.current = onVoiceStateChange;
   }, [onVoiceStateChange]);
+
+  useEffect(() => {
+    onIosMicUsedRef.current = onIosMicUsed;
+  }, [onIosMicUsed]);
+
+  useEffect(() => {
+    onIosVoiceBusyChangeRef.current = onIosVoiceBusyChange;
+  }, [onIosVoiceBusyChange]);
 
   useEffect(() => {
     activeTimerRef.current = activeTimer;
@@ -198,72 +174,19 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     return undefined;
   }, [mode]);
 
-  // 아이폰 받아쓰기(🎙️) 음성 모드: 말을 멈추면 인식된 명령어를 자동으로 즉시 기록
-  useEffect(() => {
-    if (dictationAutoSaveTimerRef.current) {
-      window.clearTimeout(dictationAutoSaveTimerRef.current);
-      dictationAutoSaveTimerRef.current = null;
-    }
-    if (mode !== 'text' || !dictationVoiceMode || !autoSubmitDictation) {
-      return undefined;
-    }
-    const cleaned = textInput.trim();
-    if (cleaned.length < 2) return undefined;
-
-    const parsed = parseNaturalInput(cleaned, {
-      now: new Date(),
-      members: membersRef.current,
-      activeBabyName: activeBabyNameRef.current,
-      hasActiveTimer: Boolean(activeTimerRef.current),
-    });
-
-    if (parsed.intent === 'unknown' || !parsed.data) {
-      return undefined;
-    }
-
-    const isFastTimerCmd =
-      parsed.intent === 'timer_stop' ||
-      parsed.intent === 'timer_start' ||
-      parsed.intent === 'timer_switch' ||
-      parsed.intent === 'timer_cancel';
-    const waitMs = isFastTimerCmd ? 950 : 1650;
-
-    dictationAutoSaveTimerRef.current = window.setTimeout(() => {
-      const finalCleaned = textInput.trim();
-      if (!finalCleaned) return;
-      inputRef.current?.blur();
-      onSubmitTextRef.current(finalCleaned, 'voice');
-      setTextInput('');
-      setVoiceError('');
-      setMode('idle');
-    }, waitMs);
-
-    return () => {
-      if (dictationAutoSaveTimerRef.current) {
-        window.clearTimeout(dictationAutoSaveTimerRef.current);
-        dictationAutoSaveTimerRef.current = null;
-      }
-    };
-  }, [textInput, mode, dictationVoiceMode, autoSubmitDictation]);
-
-  const saveIOSVoicePref = (pref) => {
-    try {
-      window.localStorage?.setItem(IOS_VOICE_PREF_KEY, pref);
-    } catch {
-      // ignore
-    }
+  const setIOSBusy = (busy) => {
+    if (!isIOS) return;
+    onIosVoiceBusyChangeRef.current?.(busy);
   };
 
-  const openTextSheetSync = ({ asVoiceDictation = false, errorMsg = '' } = {}) => {
+  const openTextSheetSync = (errorMsg = '') => {
     try {
       flushSync(() => {
-        setDictationVoiceMode(asVoiceDictation);
         setVoiceError(errorMsg);
         setMode('text');
       });
       inputRef.current?.focus();
     } catch {
-      setDictationVoiceMode(asVoiceDictation);
       setVoiceError(errorMsg);
       setMode('text');
     }
@@ -299,10 +222,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       window.clearTimeout(slowHintTimerRef.current);
       slowHintTimerRef.current = null;
     }
-    if (iosDeadMicDetectorRef.current) {
-      window.clearTimeout(iosDeadMicDetectorRef.current);
-      iosDeadMicDetectorRef.current = null;
-    }
   };
 
   const detachHandlers = (instance) => {
@@ -316,9 +235,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     instance.onend = null;
   };
 
-  /**
-   * 남아 있는 모든 SpeechRecognition 인스턴스를 Safari start/stop 플러시 및 abort()로 완전 해제합니다.
-   */
   const forceReleaseAllRecognizers = () => {
     clearTimers();
     isRunningRef.current = false;
@@ -335,7 +251,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         try {
           inst.start();
         } catch {
-          // Safari state flush trick
+          // Safari state flush
         }
         try {
           inst.stop();
@@ -350,6 +266,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       }
     }
     liveInstancesRef.current.clear();
+    if (isIOS) {
+      releaseIOSAudioSession();
+    }
   };
 
   const stopCleanForTimer = () => {
@@ -361,6 +280,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     transcriptRef.current = '';
     autoRestartCountRef.current = 0;
     forceReleaseAllRecognizers();
+    setIOSBusy(false);
     emitTimerVoice({ micStatus: 'paused', liveTranscript: '', micHint: '' });
   };
 
@@ -377,6 +297,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       setShowSlowStartHint(false);
       forceReleaseAllRecognizers();
       setMode((prev) => (prev === 'listening' ? 'idle' : prev));
+      setIOSBusy(false);
       emitTimerVoice({ micStatus: 'paused', liveTranscript: '', micHint: '' });
     };
 
@@ -414,6 +335,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         detachHandlers(current);
         liveInstancesRef.current.delete(current);
       }
+      if (isIOS) releaseIOSAudioSession();
     } else {
       forceReleaseAllRecognizers();
     }
@@ -424,6 +346,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       setTranscript('');
       setMode('idle');
       onSubmitTextRef.current(captured, 'voice');
+      setIOSBusy(false);
     } else {
       setListeningPhase('no-match');
     }
@@ -443,6 +366,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         detachHandlers(current);
         liveInstancesRef.current.delete(current);
       }
+      releaseIOSAudioSession();
     } else {
       forceReleaseAllRecognizers();
     }
@@ -455,6 +379,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         liveTranscript: '',
         micHint: '음성이 들리지 않았어요 · 다시 눌러 말씀하거나 아래 큰 정지 버튼을 눌러 주세요',
       });
+      setIOSBusy(false);
       return;
     }
 
@@ -475,6 +400,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         micHint: `"${captured}" · 종료하려면 "모유수유 끝났어"라고 말씀해 주세요`,
       });
     }
+    setIOSBusy(false);
   };
 
   const handleContinuousChunk = (sessionId, fullText, chunk, { isFinalTrigger }) => {
@@ -543,20 +469,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   };
 
   /**
-   * 100% 동기(synchronous) 클릭 스택 안에서 SpeechRecognition.start()를 실행합니다.
-   * iOS에서 2회차 이후 WebKit Bug #317741로 무음 버퍼 현상이 이미 확인된 세션에서는
-   * 먹통 화면 대신 즉시 아이폰 키보드 받아쓰기(자동 저장) 창을 띄워 연속 음성 기록이 끊기지 않게 합니다.
+   * 항상 원버튼으로 즉시 마이크 인식을 시작합니다 (키보드 창을 자동으로 띄우지 않음).
    */
   const startRecognitionSession = ({ forTimer = false, isAutoRestart = false } = {}) => {
-    // iOS에서 이번 앱 세션 중 이미 WebKit 2회차 무음 버그가 감지된 경우 -> 즉시 받아쓰기 자동기록 모드로 오픈
-    if (isIOS && iosWebSpeechDeadRef.current && !isAutoRestart) {
-      openTextSheetSync({
-        asVoiceDictation: true,
-        errorMsg: '',
-      });
-      return;
-    }
-
     const SpeechRecognition = getSpeechRecognitionConstructor();
     forceReleaseAllRecognizers();
 
@@ -586,19 +501,16 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
           micHint: '이 브라우저는 음성 인식을 지원하지 않아요. 큰 정지 버튼을 눌러 주세요.',
         });
       } else {
-        openTextSheetSync({
-          asVoiceDictation: isIOS,
-          errorMsg: '이 브라우저는 웹 음성 인식을 지원하지 않아 입력창으로 열었어요.',
-        });
+        openTextSheetSync('이 브라우저는 음성 인식을 지원하지 않아 텍스트 입력으로 열었어요.');
       }
       return;
     }
 
     if (isIOS) {
-      ensureIOSPlayAndRecordSession();
-      iosCallCountRef.current += 1;
+      setIOSBusy(true);
+      onIosMicUsedRef.current?.();
+      activateIOSAudioSession();
     }
-    const currentIOSCallNumber = iosCallCountRef.current;
 
     if (forTimer) {
       setMode('idle');
@@ -609,36 +521,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     }
 
     const recognition = createRecognizer(SpeechRecognition);
-
-    // iOS 2회차 이상 호출에서 onstart만 켜지고 오디오 버퍼가 전혀 안 들어오는 WebKit Bug #317741 자동 감지 (3.0초)
-    const armIOSDeadBufferDetector = () => {
-      if (!isIOS || currentIOSCallNumber < 2 || iosDeadMicDetectorRef.current) return;
-      iosDeadMicDetectorRef.current = window.setTimeout(() => {
-        if (sessionId !== sessionIdRef.current || submittedRef.current) return;
-        if (!transcriptRef.current.trim() && !lastChunkRef.current.trim()) {
-          iosWebSpeechDeadRef.current = true;
-          setIosWebSpeechDead(true);
-          saveIOSVoicePref('dictation');
-          submittedRef.current = true;
-          const wasTimerMode = timerModeRef.current;
-          timerModeRef.current = false;
-          forceReleaseAllRecognizers();
-
-          if (wasTimerMode) {
-            emitTimerVoice({
-              micStatus: 'paused',
-              liveTranscript: '',
-              micHint: '아이폰 연속 음성은 키보드 🎙️ 받아쓰기로 전환됐어요 · 다시 누르면 바로 열립니다',
-            });
-          }
-          setDictationVoiceMode(true);
-          setVoiceError(
-            '아이폰 iOS 웹 마이크가 2회차 무음 버그에 걸려, 끊김 없는 "키보드 🎙️ 음성 자동기록 모드"로 전환했어요.'
-          );
-          setMode('text');
-        }
-      }, 3000);
-    };
 
     const markReady = () => {
       if (sessionId !== sessionIdRef.current) return;
@@ -652,7 +534,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       } else {
         setListeningPhase((prev) => (prev === 'hearing' ? 'hearing' : 'listening'));
       }
-      armIOSDeadBufferDetector();
     };
 
     recognition.onstart = markReady;
@@ -663,10 +544,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       if (slowHintTimerRef.current) {
         window.clearTimeout(slowHintTimerRef.current);
         slowHintTimerRef.current = null;
-      }
-      if (iosDeadMicDetectorRef.current) {
-        window.clearTimeout(iosDeadMicDetectorRef.current);
-        iosDeadMicDetectorRef.current = null;
       }
       setShowSlowStartHint(false);
       if (timerModeRef.current) {
@@ -682,10 +559,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         window.clearTimeout(slowHintTimerRef.current);
         slowHintTimerRef.current = null;
       }
-      if (iosDeadMicDetectorRef.current) {
-        window.clearTimeout(iosDeadMicDetectorRef.current);
-        iosDeadMicDetectorRef.current = null;
-      }
       setShowSlowStartHint(false);
       autoRestartCountRef.current = 0;
 
@@ -696,12 +569,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       }
       const fullText = pieces.join(' ').trim();
       if (!fullText) return;
-
-      // 2회차에서도 실제 오디오 인식이 들어왔다면 정상 상태로 유지
-      if (isIOS && currentIOSCallNumber >= 2) {
-        iosWebSpeechDeadRef.current = false;
-        setIosWebSpeechDead(false);
-      }
 
       if (isIOS) {
         if (timerModeRef.current) {
@@ -733,7 +600,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
               finalizeNormalSession(sessionId, { fromNaturalEnd: false });
             }
           }, 900);
-        }, 2200);
+        }, 2000);
         return;
       }
 
@@ -810,13 +677,14 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         forceReleaseAllRecognizers();
         timerModeRef.current = false;
         submittedRef.current = true;
+        setIOSBusy(false);
         emitTimerVoice({
           micStatus: 'paused',
           liveTranscript: '',
           micHint:
             errCode === 'not-allowed' || errCode === 'service-not-allowed'
               ? '마이크 권한이 차단됐어요. 아래 큰 정지 버튼으로 언제든 저장할 수 있어요.'
-              : '여기를 눌러 음성 입력창을 열거나 아래 큰 정지 버튼을 눌러 주세요.',
+              : '여기를 눌러 마이크를 다시 켜거나 아래 큰 정지 버튼을 눌러 주세요.',
         });
         return;
       }
@@ -830,27 +698,11 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       submittedRef.current = true;
 
       if (errCode === 'no-speech') {
-        if (isIOS && currentIOSCallNumber >= 2) {
-          iosWebSpeechDeadRef.current = true;
-          setIosWebSpeechDead(true);
-          setDictationVoiceMode(true);
-          setVoiceError('아이폰 2회차 마이크 무음 현상이 감지되어 키보드 🎙️ 음성 자동기록 모드로 열었어요.');
-          setMode('text');
-          return;
-        }
         setListeningPhase('no-match');
         return;
       }
 
       if (errCode === 'aborted' || errCode === 'audio-capture') {
-        if (isIOS && currentIOSCallNumber >= 2) {
-          iosWebSpeechDeadRef.current = true;
-          setIosWebSpeechDead(true);
-          setDictationVoiceMode(true);
-          setVoiceError('아이폰 마이크 충돌이 감지되어 키보드 🎙️ 음성 자동기록 모드로 열었어요.');
-          setMode('text');
-          return;
-        }
         setLastErrorCode(errCode);
         setListeningPhase('stalled');
         return;
@@ -859,15 +711,13 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       setLastErrorCode(errCode);
       const msg =
         errCode === 'not-allowed' || errCode === 'service-not-allowed'
-          ? isIOS
-            ? '마이크 권한이 차단되어 있어요. 아래 아이폰 키보드 🎙️ 마이크를 누르면 권한 없이 바로 자동 기록됩니다.'
-            : '마이크 권한이 차단되어 있어요. 브라우저 설정에서 마이크를 허용하거나 텍스트로 입력해 주세요.'
+          ? '마이크 권한이 차단되어 있어요. 마이크 권한을 허용하거나 직접 입력해 주세요.'
           : errCode === 'network'
           ? '네트워크 문제로 음성 인식이 끊겼어요. 다시 시도하거나 텍스트로 입력해 주세요.'
           : `음성 인식 중 문제가 생겼어요 (${errCode}). 다시 말하거나 텍스트로 입력해 주세요.`;
-      setDictationVoiceMode(isIOS);
       setVoiceError(msg);
       setMode('text');
+      setIOSBusy(false);
     };
 
     recognition.onend = () => {
@@ -914,17 +764,11 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       forceReleaseAllRecognizers();
       if (forTimer) {
         timerModeRef.current = false;
+        setIOSBusy(false);
         emitTimerVoice({
           micStatus: 'paused',
           liveTranscript: '',
           micHint: '여기를 눌러 마이크를 켜거나 아래 큰 종료 버튼을 사용하세요.',
-        });
-      } else if (isIOS) {
-        iosWebSpeechDeadRef.current = true;
-        setIosWebSpeechDead(true);
-        openTextSheetSync({
-          asVoiceDictation: true,
-          errorMsg: '아이폰 키보드 🎙️ 마이크 자동기록 모드로 열었어요.',
         });
       } else {
         submittedRef.current = true;
@@ -951,25 +795,12 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
 
   useImperativeHandle(ref, () => ({
     startForTimer() {
-      // 버튼으로 타이머를 시작할 때 이미 iOS 웹 마이크 2회차 버그 상태면 자동 팝업 대신 조용히 대기
-      if (isIOS && iosWebSpeechDeadRef.current) {
-        emitTimerVoice({
-          micStatus: 'paused',
-          liveTranscript: '',
-          micHint: '여기를 누르면 아이폰 키보드 🎙️ 음성 자동기록 창이 열려요',
-        });
-        return;
-      }
       startRecognitionSession({ forTimer: true, isAutoRestart: false });
     },
     stopTimerMic() {
       stopCleanForTimer();
     },
     toggleTimerMic() {
-      if (isIOS && iosWebSpeechDeadRef.current) {
-        openTextSheetSync({ asVoiceDictation: true, errorMsg: '' });
-        return;
-      }
       if (timerModeRef.current && isRunningRef.current) {
         stopCleanForTimer();
       } else {
@@ -985,21 +816,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const handleStopAndSubmitVoice = () => {
     if (listeningPhase === 'no-match' || listeningPhase === 'stalled') {
       handleStartVoice();
-      return;
-    }
-
-    // iOS에서 글자가 안 뜨는 무음 상태일 때 가운데 마이크 원을 누르면 즉시 키보드 🎙️ 자동기록 창으로 전환
-    if (isIOS && !transcriptRef.current.trim()) {
-      sessionIdRef.current += 1;
-      timerModeRef.current = false;
-      submittedRef.current = true;
-      forceReleaseAllRecognizers();
-      iosWebSpeechDeadRef.current = true;
-      setIosWebSpeechDead(true);
-      openTextSheetSync({
-        asVoiceDictation: true,
-        errorMsg: '아이폰 키보드 오른쪽 아래 🎙️ 마이크를 눌러 말씀하시면 자동으로 기록됩니다.',
-      });
       return;
     }
 
@@ -1029,9 +845,10 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     setShowSlowStartHint(false);
     forceReleaseAllRecognizers();
     setMode('idle');
+    setIOSBusy(false);
   };
 
-  const handleSwitchToVoiceDictation = () => {
+  const handleSwitchToText = () => {
     sessionIdRef.current += 1;
     timerModeRef.current = false;
     submittedRef.current = true;
@@ -1039,39 +856,19 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     setTranscript('');
     setShowSlowStartHint(false);
     forceReleaseAllRecognizers();
-    openTextSheetSync({ asVoiceDictation: isIOS, errorMsg: '' });
-  };
-
-  const handleReloadWebMic = () => {
-    forceReleaseAllRecognizers();
-    window.location.reload();
+    setIOSBusy(false);
+    openTextSheetSync('');
   };
 
   const handleTextSubmit = (e) => {
     e.preventDefault();
-    if (dictationAutoSaveTimerRef.current) {
-      window.clearTimeout(dictationAutoSaveTimerRef.current);
-      dictationAutoSaveTimerRef.current = null;
-    }
     const cleaned = textInput.trim();
     if (!cleaned) return;
-    onSubmitTextRef.current(cleaned, dictationVoiceMode ? 'voice' : 'text');
+    onSubmitTextRef.current(cleaned, 'text');
     setTextInput('');
     setVoiceError('');
     setMode('idle');
   };
-
-  const liveDictationPreview = useMemo(() => {
-    if (mode !== 'text' || !textInput.trim()) return null;
-    const parsed = parseNaturalInput(textInput.trim(), {
-      now: new Date(),
-      members,
-      activeBabyName,
-      hasActiveTimer: Boolean(activeTimer),
-    });
-    if (parsed.intent === 'unknown' || !parsed.data) return null;
-    return parsed;
-  }, [mode, textInput, members, activeBabyName, activeTimer]);
 
   const isTimerLeft = activeTimer?.type === 'breast_left';
   const phaseLabel =
@@ -1158,9 +955,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
                     ? '마이크 권한 팝업이 뜨면 "허용"을 눌러주세요.'
                     : '잠시만요, 마이크를 켜고 있어요...'
                   : listeningPhase === 'stalled'
-                  ? `마이크가 응답하지 않았어요${lastErrorCode ? ` (${lastErrorCode})` : ''}. 아래 키보드 🎙️ 모드를 이용해 보세요.`
+                  ? `마이크가 응답하지 않았어요${lastErrorCode ? ` (${lastErrorCode})` : ''}. 버튼을 눌러 다시 말씀해 주세요.`
                   : listeningPhase === 'no-match'
-                  ? '인식된 음성이 없어요. 다시 말하거나 키보드 🎙️ 모드를 이용해 보세요.'
+                  ? '인식된 음성이 없어요. 버튼을 눌러 다시 말씀해 주세요.'
                   : activeTimer
                   ? '지금 말씀하세요! (예: "모유수유 끝났어")'
                   : '편하게 말씀해 주세요...'}
@@ -1219,52 +1016,37 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
                 <button
                   type="button"
                   onClick={handleCancelListening}
-                  className="px-5 py-3 rounded-2xl bg-cream dark:bg-[#1C1817] border border-peach-100 dark:border-[#3D3330] text-sm font-bold text-ink-600 dark:text-[#C9BBB4]"
+                  className="flex-1 py-3 rounded-2xl bg-cream dark:bg-[#1C1817] border border-peach-100 dark:border-[#3D3330] text-sm font-bold text-ink-600 dark:text-[#C9BBB4]"
                 >
                   취소
                 </button>
               )}
               <button
                 type="button"
-                onClick={handleSwitchToVoiceDictation}
-                className="flex-1 py-3 px-3 rounded-2xl bg-peach-50 dark:bg-[#352623] text-xs font-bold text-peach-600 dark:text-peach-300 leading-tight"
+                onClick={handleSwitchToText}
+                className="flex-1 py-3 rounded-2xl bg-peach-50 dark:bg-[#352623] text-sm font-bold text-peach-600 dark:text-peach-300"
               >
-                {isIOS || isRetryNeeded ? '키보드 🎙️ 음성 자동기록 모드' : '직접 입력하기'}
+                직접 입력하기
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Text & iPhone Dictation Auto-Save Sheet */}
+      {/* Text Quick Input Sheet */}
       {mode === 'text' && (
         <div className="fixed inset-0 z-[60] bg-ink-900/35 backdrop-blur-[2px] flex items-end justify-center">
           <div className="w-full max-w-md bg-white dark:bg-[#241F1D] rounded-t-[32px] px-5 pt-4 pb-8 shadow-2xl animate-sheet-up">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-bold text-ink-900 dark:text-[#F5ECE7]">
-                  {dictationVoiceMode ? '🎙️ 아이폰 음성 받아쓰기' : '한 줄 퀵 입력'}
-                </span>
-                {dictationVoiceMode && (
-                  <button
-                    type="button"
-                    onClick={() => setAutoSubmitDictation((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold transition ${
-                      autoSubmitDictation
-                        ? 'bg-peach-100 dark:bg-[#3F2925] text-peach-600 dark:text-peach-300'
-                        : 'bg-cream dark:bg-[#1C1817] text-ink-400 dark:text-[#8E7F79]'
-                    }`}
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>{autoSubmitDictation ? '말 멈추면 자동 기록 ON' : '자동 기록 OFF'}</span>
-                  </button>
-                )}
-              </div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm font-bold text-ink-900 dark:text-[#F5ECE7]">
+                한 줄 퀵 입력
+              </span>
               <button
                 type="button"
                 onClick={() => {
                   setMode('idle');
                   setVoiceError('');
+                  setIOSBusy(false);
                 }}
                 className="p-1.5 rounded-full text-ink-400 hover:bg-cream dark:hover:bg-[#322A27]"
                 aria-label="입력 창 닫기"
@@ -1274,69 +1056,18 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
             </div>
 
             {voiceError && (
-              <div className="mb-2.5 rounded-2xl bg-butter-50 dark:bg-[#332C1E] border border-butter-400/50 px-3.5 py-2.5 text-[11px] font-medium text-ink-600 dark:text-[#D9CCAD] flex items-center justify-between gap-2">
+              <div className="mb-3 rounded-2xl bg-butter-50 dark:bg-[#332C1E] border border-butter-400/50 px-3.5 py-2.5 text-[11px] font-medium text-ink-600 dark:text-[#D9CCAD] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <MicOff className="w-4 h-4 text-butter-600 shrink-0" />
                   <span className="leading-snug">{voiceError}</span>
                 </div>
-                {isIOS && iosWebSpeechDead ? (
-                  <button
-                    type="button"
-                    onClick={handleReloadWebMic}
-                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#2A2422] border border-butter-400/50 text-[11px] font-bold text-peach-600 dark:text-peach-300 active:scale-95 transition"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>웹 마이크 리셋</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      iosWebSpeechDeadRef.current = false;
-                      setIosWebSpeechDead(false);
-                      handleStartVoice();
-                    }}
-                    className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#2A2422] border border-butter-400/50 text-[11px] font-bold text-peach-600 dark:text-peach-300 active:scale-95 transition"
-                  >
-                    다시 말하기
-                  </button>
-                )}
-              </div>
-            )}
-
-            {isIOS && (
-              <div className="mb-2.5 px-3 py-2 rounded-xl bg-sky-50 dark:bg-[#1E2E3D] flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold text-sky-700 dark:text-sky-300 leading-snug">
-                  키보드 오른쪽 아래 <strong>🎙️ 마이크</strong>를 눌러 말씀하세요!
-                  {dictationVoiceMode && autoSubmitDictation
-                    ? ' 말을 멈추면 전송 버튼 없이 자동 저장돼요.'
-                    : ' 권한 팝업 없이 몇 번이든 연속 인식돼요.'}
-                </p>
-                {iosWebSpeechDead && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      iosWebSpeechDeadRef.current = false;
-                      setIosWebSpeechDead(false);
-                      saveIOSVoicePref('webspeech');
-                      handleStartVoice();
-                    }}
-                    className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 dark:bg-[#263849] text-[10px] font-bold text-sky-700 dark:text-sky-200"
-                  >
-                    <Mic className="w-3 h-3" />
-                    <span>웹 마이크</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {liveDictationPreview && (
-              <div className="mb-2.5 px-3 py-2 rounded-xl bg-sage-50 dark:bg-[#1C2C25] border border-sage-200 dark:border-[#2F4A3E] flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-sage-600 dark:text-sage-400 shrink-0" />
-                <p className="text-xs font-bold text-sage-700 dark:text-sage-300 truncate">
-                  {liveDictationPreview.summary}
-                  {dictationVoiceMode && autoSubmitDictation ? ' · 자동 기록 중...' : ''}
-                </p>
+                <button
+                  type="button"
+                  onClick={handleStartVoice}
+                  className="shrink-0 px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#2A2422] border border-butter-400/50 text-[11px] font-bold text-peach-600 dark:text-peach-300 active:scale-95 transition"
+                >
+                  다시 말하기
+                </button>
               </div>
             )}
 
@@ -1349,13 +1080,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
                 autoComplete="off"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder={
-                  dictationVoiceMode
-                    ? '키보드 🎙️ 마이크를 눌러 바로 말씀하세요'
-                    : activeTimer
-                    ? '예: 모유수유 끝났어 (키보드 🎙️ 가능)'
-                    : '예: 왼쪽 모유 15분 먹었어'
-                }
+                placeholder={activeTimer ? '예: 모유수유 끝났어' : '예: 왼쪽 모유 15분 먹었어'}
                 className="flex-1 rounded-2xl border border-peach-200 dark:border-[#4A3B36] bg-cream dark:bg-[#1C1817] px-4 py-3 text-sm text-ink-900 dark:text-[#F5ECE7] placeholder:text-ink-400 focus:outline-none focus:ring-2 focus:ring-peach-400"
               />
               <button
@@ -1409,7 +1134,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
 
             <button
               type="button"
-              onClick={() => openTextSheetSync({ asVoiceDictation: false, errorMsg: '' })}
+              onClick={() => openTextSheetSync('')}
               className="pointer-events-auto absolute right-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/95 dark:bg-[#2A2422]/95 border border-peach-100 dark:border-[#3D3330] shadow-md text-xs font-bold text-ink-600 dark:text-[#E8DDD8] hover:text-peach-600 active:scale-95 transition"
               aria-label="텍스트로 입력하기"
             >
