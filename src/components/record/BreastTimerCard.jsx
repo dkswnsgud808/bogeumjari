@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Pause, Square, X, HeartHandshake } from 'lucide-react';
+import { Play, Pause, Square, X, HeartHandshake, Maximize2 } from 'lucide-react';
 import { formatStopwatch } from '../../utils/dateUtils.js';
 
 export default function BreastTimerCard({
   activeBabyId,
   activeTimer,
-  pauseTick = false,
   onSaveTimer,
+  onStartTimer = null,
+  onExpandTimer = null,
+  onCancelTimer = null,
+  onFinishTimer = null,
   onCompleteTimer,
 }) {
   const [tick, setTick] = useState(Date.now());
@@ -15,11 +18,11 @@ export default function BreastTimerCard({
   const isRunning = isForCurrentBaby && !activeTimer.pausedAt;
 
   useEffect(() => {
-    if (!isRunning || pauseTick) return undefined;
+    if (!isRunning) return undefined;
     setTick(Date.now());
     const id = window.setInterval(() => setTick(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [isRunning, pauseTick]);
+  }, [isRunning]);
 
   const elapsedMs = isForCurrentBaby
     ? (activeTimer.accumulatedMs || 0) +
@@ -30,6 +33,11 @@ export default function BreastTimerCard({
   const elapsedSeconds = Math.floor(elapsedMs / 1000);
 
   const handleStart = (type) => {
+    if (onStartTimer) {
+      onStartTimer(type);
+      setTick(Date.now());
+      return;
+    }
     const nowIso = new Date().toISOString();
     onSaveTimer({
       babyId: activeBabyId,
@@ -63,6 +71,10 @@ export default function BreastTimerCard({
 
   const handleFinish = () => {
     if (!isForCurrentBaby) return;
+    if (onFinishTimer) {
+      onFinishTimer();
+      return;
+    }
     const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
     onCompleteTimer({
       type: activeTimer.type,
@@ -75,6 +87,10 @@ export default function BreastTimerCard({
   };
 
   const handleCancel = () => {
+    if (onCancelTimer) {
+      onCancelTimer();
+      return;
+    }
     onSaveTimer(null);
   };
 
@@ -96,14 +112,27 @@ export default function BreastTimerCard({
           >
             {isLeft ? '왼쪽 모유' : '오른쪽 모유'} {isRunning ? '측정 중' : '일시정지'}
           </span>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="p-1.5 rounded-xl text-ink-400 hover:bg-white/80 hover:text-ink-600"
-            aria-label="타이머 취소"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onExpandTimer && (
+              <button
+                type="button"
+                onClick={onExpandTimer}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/80 dark:bg-[#2E2725] border border-peach-100 dark:border-[#443935] text-[11px] font-bold text-ink-600 dark:text-[#D5C6BF]"
+                aria-label="타이머 크게 보기"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>크게 보기</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="p-1.5 rounded-xl text-ink-400 hover:bg-white/80 hover:text-ink-600"
+              aria-label="타이머 취소"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="text-center py-3">

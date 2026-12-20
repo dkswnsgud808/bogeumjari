@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import * as storage from './services/storageService.js';
 import { isFirebaseConfigured } from './services/firebase.js';
@@ -25,6 +25,7 @@ import BottomNav from './components/layout/BottomNav.jsx';
 import HomeTab from './components/home/HomeTab.jsx';
 import RecordTab from './components/record/RecordTab.jsx';
 import ActiveTimerBanner from './components/record/ActiveTimerBanner.jsx';
+import BreastTimerFullScreen from './components/record/BreastTimerFullScreen.jsx';
 import CalendarTab from './components/calendar/CalendarTab.jsx';
 import HealthTab from './components/health/HealthTab.jsx';
 import AlbumTab from './components/album/AlbumTab.jsx';
@@ -58,7 +59,13 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState('general');
   const [toast, setToast] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
-  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const voiceOmnibarRef = useRef(null);
+  const [timerMinimized, setTimerMinimized] = useState(false);
+  const [timerVoiceState, setTimerVoiceState] = useState({
+    micStatus: 'paused',
+    liveTranscript: '',
+    micHint: '',
+  });
 
   const isFirebaseMode = firebaseReady && Boolean(authUser) && Boolean(userProfile?.familyId);
 
@@ -487,6 +494,8 @@ export default function App() {
       ? appState.activeTimer
       : null;
 
+  const showFullScreenTimer = Boolean(currentBabyTimer && !timerMinimized);
+
   const getTimerElapsedMs = (timer) => {
     if (!timer) return 0;
     return (
@@ -518,7 +527,11 @@ export default function App() {
     }
 
     const sideLabel = resolvedType === 'breast_right' ? '오른쪽 모유' : '왼쪽 모유';
+    setTimerMinimized(false);
     if (currentBabyTimer && currentBabyTimer.type === resolvedType && !currentBabyTimer.pausedAt) {
+      if (source === 'manual') {
+        voiceOmnibarRef.current?.startForTimer();
+      }
       showToast({
         kind: 'info',
         title: `${sideLabel} 측정 중`,
@@ -554,6 +567,9 @@ export default function App() {
         pausedAt: null,
         accumulatedMs: 0,
       });
+      if (source === 'manual') {
+        voiceOmnibarRef.current?.startForTimer();
+      }
       showToast({
         title: `${prevLabel} ${prevDurationMinutes}분 저장 · ${sideLabel} 시작`,
         summary: "계속 측정 중이에요. 끝나면 '모유수유 끝났어'라고 말씀해 주세요!",
@@ -575,6 +591,9 @@ export default function App() {
       pausedAt: null,
       accumulatedMs: 0,
     });
+    if (source === 'manual') {
+      voiceOmnibarRef.current?.startForTimer();
+    }
     showToast({
       kind: 'info',
       title: `${sideLabel} 타이머 시작`,
@@ -614,6 +633,8 @@ export default function App() {
     const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
     const timerType = currentBabyTimer.type;
     const timerStartedAt = currentBabyTimer.startedAt;
+    voiceOmnibarRef.current?.stopTimerMic();
+    setTimerMinimized(false);
     handleSaveTimer(null);
     handleAddFeeding({
       type: timerType,
@@ -655,6 +676,8 @@ export default function App() {
     }
     if (parsed.intent === 'timer_cancel') {
       if (currentBabyTimer) {
+        voiceOmnibarRef.current?.stopTimerMic();
+        setTimerMinimized(false);
         handleSaveTimer(null);
         showToast({
           kind: 'info',
@@ -811,13 +834,17 @@ export default function App() {
           onOpenSettings={handleOpenSettings}
         />
 
-        {currentBabyTimer && activeTab !== 'record' && (
+        {currentBabyTimer && timerMinimized && activeTab !== 'record' && (
           <ActiveTimerBanner
             activeTimer={currentBabyTimer}
-            pauseTick={isVoiceListening}
+            onExpand={() => setTimerMinimized(false)}
             onPauseResume={handlePauseResumeTimer}
             onFinish={() => handleStopAndSaveBreastTimer('timer')}
-            onCancel={() => handleSaveTimer(null)}
+            onCancel={() => {
+              voiceOmnibarRef.current?.stopTimerMic();
+              setTimerMinimized(false);
+              handleSaveTimer(null);
+            }}
           />
         )}
 
@@ -894,10 +921,17 @@ export default function App() {
             <RecordTab
               activeBabyId={activeBaby?.id}
               activeTimer={appState.activeTimer}
-              pauseTimerTick={isVoiceListening}
+              onSaveTimer={handleSaveTimer}
+              onStartTimer={(type) => handleStartBreastTimer(type, 'manual')}
+              onExpandTimer={() => setTimerMinimized(false)}
+              onCancelTimer={() => {
+                voiceOmnibarRef.current?.stopTimerMic();
+                setTimerMinimized(false);
+                handleSaveTimer(null);
+              }}
+              onFinishTimer={() => handleStopAndSaveBreastTimer('timer')}
               feedings={babyFeedings}
               diapers={babyDiapers}
-              onSaveTimer={handleSaveTimer}
               onAddFeeding={handleAddFeeding}
               onAddDiaper={handleAddDiaper}
               onEditFeeding={(record) => setEditTarget({ intent: 'feeding', record })}
@@ -943,11 +977,33 @@ export default function App() {
           onDismiss={dismissToast}
         />
 
-        <VoiceOmnibar
+        <BreastTimerFullScreen
+          open={showFullScreenTimer}
           activeTimer={currentBabyTimer}
+          micStatus={timerVoiceState.micStatus}
+          liveTranscript={timerVoiceState.liveTranscript}
+          micHint={timerVoiceState.micHint}
+          onToggleMic={() => voiceOmnibarRef.current?.toggleTimerMic()}
+          onPauseResume={handlePauseResumeTimer}
+          onFinish={() => handleStopAndSaveBreastTimer('timer')}
+          onSwitchSide={() => handleStartBreastTimer('toggle', 'timer')}
+          onCancel={() => {
+            voiceOmnibarRef.current?.stopTimerMic();
+            setTimerMinimized(false);
+            handleSaveTimer(null);
+          }}
+          onMinimize={() => setTimerMinimized(true)}
+        />
+
+        <VoiceOmnibar
+          ref={voiceOmnibarRef}
+          activeTimer={currentBabyTimer}
+          timerOverlayOpen={showFullScreenTimer}
+          members={appState.members}
+          activeBabyName={activeBaby?.name || ''}
+          onVoiceStateChange={setTimerVoiceState}
           onQuickStopTimer={() => handleStopAndSaveBreastTimer('voice')}
           onQuickSwitchTimer={() => handleStartBreastTimer('toggle', 'voice')}
-          onListeningChange={setIsVoiceListening}
           onSubmitText={handleOmnibarSubmit}
         />
 

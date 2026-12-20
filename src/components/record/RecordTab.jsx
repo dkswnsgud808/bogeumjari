@@ -16,10 +16,13 @@ const POOP_AMOUNTS = [
 export default function RecordTab({
   activeBabyId,
   activeTimer,
-  pauseTimerTick = false,
   feedings,
   diapers,
   onSaveTimer,
+  onStartTimer = null,
+  onExpandTimer = null,
+  onCancelTimer = null,
+  onFinishTimer = null,
   onAddFeeding,
   onAddDiaper,
   onEditFeeding,
@@ -107,8 +110,11 @@ export default function RecordTab({
       <BreastTimerCard
         activeBabyId={activeBabyId}
         activeTimer={activeTimer}
-        pauseTick={pauseTimerTick}
         onSaveTimer={onSaveTimer}
+        onStartTimer={onStartTimer}
+        onExpandTimer={onExpandTimer}
+        onCancelTimer={onCancelTimer}
+        onFinishTimer={onFinishTimer}
         onCompleteTimer={onAddFeeding}
       />
 
