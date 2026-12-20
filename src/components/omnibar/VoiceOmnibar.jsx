@@ -11,8 +11,11 @@ import {
   ArrowLeftRight,
   RefreshCw,
   Sparkles,
+  CheckCircle2,
 } from 'lucide-react';
 import { parseNaturalInput } from '../../services/voiceParser.js';
+
+const IOS_VOICE_PREF_KEY = 'bogeumjari_ios_voice_pref'; // 'dictation' | 'webspeech'
 
 const SAMPLE_PHRASES = [
   '왼쪽 모유수유 시작해',
@@ -42,6 +45,29 @@ function isIOSDevice() {
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   );
+}
+
+function isStandaloneWebApp() {
+  if (typeof window === 'undefined') return false;
+  const iosStandalone = Boolean(window.navigator?.standalone);
+  const mediaStandalone =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches;
+  return iosStandalone || mediaStandalone;
+}
+
+function loadInitialIOSDictationPref(isIOS) {
+  if (!isIOS || typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage?.getItem(IOS_VOICE_PREF_KEY);
+    if (saved === 'dictation') return true;
+    if (saved === 'webspeech') return false;
+  } catch {
+    // ignore storage read error
+  }
+  // 아이폰 바탕화면 설치 웹앱(Chrome/Safari WebClip)은 Apple WebKit 제약으로
+  // 웹 마이크가 매 실행 권한 팝업 + 2회차 무음 버그가 발생하므로 기본값을 끊김 없는 키보드 🎙️ 자동기록 모드로 설정
+  return isStandaloneWebApp();
 }
 
 /**
@@ -110,16 +136,17 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const [lastErrorCode, setLastErrorCode] = useState('');
   const [showSlowStartHint, setShowSlowStartHint] = useState(false);
 
-  // iOS 2회차 무음 버퍼 버그(WebKit Bug #317741) 감지 시 키보드 받아쓰기 자동기록 모드로 전환
+  // iOS 바탕화면 웹앱(PWA) 또는 2회차 무음 버퍼 버그(WebKit Bug #317741) 시 키보드 받아쓰기 자동기록 모드 사용
+  const initialUseDictation = useMemo(() => loadInitialIOSDictationPref(isIOS), [isIOS]);
   const [dictationVoiceMode, setDictationVoiceMode] = useState(false);
   const [autoSubmitDictation, setAutoSubmitDictation] = useState(true);
-  const [iosWebSpeechDead, setIosWebSpeechDead] = useState(false);
+  const [iosWebSpeechDead, setIosWebSpeechDead] = useState(initialUseDictation);
 
   const recognitionRef = useRef(null);
   const liveInstancesRef = useRef(new Set());
   const isRunningRef = useRef(false);
   const iosCallCountRef = useRef(0);
-  const iosWebSpeechDeadRef = useRef(false);
+  const iosWebSpeechDeadRef = useRef(initialUseDictation);
   const timerModeRef = useRef(false);
   const consumedTextRef = useRef('');
   const lastChunkRef = useRef('');
@@ -204,6 +231,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     dictationAutoSaveTimerRef.current = window.setTimeout(() => {
       const finalCleaned = textInput.trim();
       if (!finalCleaned) return;
+      inputRef.current?.blur();
       onSubmitTextRef.current(finalCleaned, 'voice');
       setTextInput('');
       setVoiceError('');
@@ -217,6 +245,14 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       }
     };
   }, [textInput, mode, dictationVoiceMode, autoSubmitDictation]);
+
+  const saveIOSVoicePref = (pref) => {
+    try {
+      window.localStorage?.setItem(IOS_VOICE_PREF_KEY, pref);
+    } catch {
+      // ignore
+    }
+  };
 
   const openTextSheetSync = ({ asVoiceDictation = false, errorMsg = '' } = {}) => {
     try {
@@ -582,6 +618,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         if (!transcriptRef.current.trim() && !lastChunkRef.current.trim()) {
           iosWebSpeechDeadRef.current = true;
           setIosWebSpeechDead(true);
+          saveIOSVoicePref('dictation');
           submittedRef.current = true;
           const wasTimerMode = timerModeRef.current;
           timerModeRef.current = false;
@@ -1024,6 +1061,18 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     setMode('idle');
   };
 
+  const liveDictationPreview = useMemo(() => {
+    if (mode !== 'text' || !textInput.trim()) return null;
+    const parsed = parseNaturalInput(textInput.trim(), {
+      now: new Date(),
+      members,
+      activeBabyName,
+      hasActiveTimer: Boolean(activeTimer),
+    });
+    if (parsed.intent === 'unknown' || !parsed.data) return null;
+    return parsed;
+  }, [mode, textInput, members, activeBabyName, activeTimer]);
+
   const isTimerLeft = activeTimer?.type === 'breast_left';
   const phaseLabel =
     listeningPhase === 'starting'
@@ -1261,18 +1310,33 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
                   키보드 오른쪽 아래 <strong>🎙️ 마이크</strong>를 눌러 말씀하세요!
                   {dictationVoiceMode && autoSubmitDictation
                     ? ' 말을 멈추면 전송 버튼 없이 자동 저장돼요.'
-                    : ' 몇 번이든 100% 끊김 없이 인식돼요.'}
+                    : ' 권한 팝업 없이 몇 번이든 연속 인식돼요.'}
                 </p>
-                {iosWebSpeechDead && !voiceError && (
+                {iosWebSpeechDead && (
                   <button
                     type="button"
-                    onClick={handleReloadWebMic}
+                    onClick={() => {
+                      iosWebSpeechDeadRef.current = false;
+                      setIosWebSpeechDead(false);
+                      saveIOSVoicePref('webspeech');
+                      handleStartVoice();
+                    }}
                     className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/90 dark:bg-[#263849] text-[10px] font-bold text-sky-700 dark:text-sky-200"
                   >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>리셋</span>
+                    <Mic className="w-3 h-3" />
+                    <span>웹 마이크</span>
                   </button>
                 )}
+              </div>
+            )}
+
+            {liveDictationPreview && (
+              <div className="mb-2.5 px-3 py-2 rounded-xl bg-sage-50 dark:bg-[#1C2C25] border border-sage-200 dark:border-[#2F4A3E] flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-sage-600 dark:text-sage-400 shrink-0" />
+                <p className="text-xs font-bold text-sage-700 dark:text-sage-300 truncate">
+                  {liveDictationPreview.summary}
+                  {dictationVoiceMode && autoSubmitDictation ? ' · 자동 기록 중...' : ''}
+                </p>
               </div>
             )}
 
@@ -1280,6 +1344,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
               <input
                 ref={inputRef}
                 type="text"
+                inputMode="text"
+                enterKeyHint="send"
+                autoComplete="off"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
                 placeholder={

@@ -67,7 +67,7 @@ export function InstallGuideModal({ open, platform, onClose }) {
             </ol>
           </div>
 
-          {/* iOS Safari */}
+          {/* iOS Safari / Chrome */}
           <div
             className={`rounded-2xl p-4 border ${
               platform === 'ios'
@@ -76,24 +76,27 @@ export function InstallGuideModal({ open, platform, onClose }) {
             }`}
           >
             <p className="text-xs font-bold text-ink-900 dark:text-[#F5ECE7] mb-2">
-              아이폰 · Safari 브라우저
+              아이폰 · Safari 또는 Chrome
             </p>
             <ol className="text-xs text-ink-600 dark:text-[#C9BBB4] space-y-1.5 list-decimal list-inside leading-relaxed">
               <li>
-                사파리 하단{' '}
+                브라우저의{' '}
                 <span className="inline-flex items-center align-middle px-1.5 py-0.5 rounded bg-white dark:bg-[#2A2422] border border-peach-100 dark:border-[#4A3F3B]">
                   <Share className="w-3 h-3" />
                 </span>{' '}
                 공유 버튼을 눌러주세요.
               </li>
               <li>
-                목록을 올려{' '}
+                목록에서{' '}
                 <strong className="font-bold text-ink-900 dark:text-[#F5ECE7]">
                   &lsquo;홈 화면에 추가&rsquo;
                 </strong>
                 를 누르면 앱처럼 열 수 있어요!
               </li>
             </ol>
+            <p className="mt-2 text-[11px] text-sky-700 dark:text-sky-300 leading-relaxed">
+              * 아이폰 홈 화면 앱에서는 애플 정책상 <strong>키보드 우측 하단 🎙️ 받아쓰기 자동기록 모드</strong>가 기본 활성화되어 권한 팝업 없이 연속 음성 기록이 가능합니다.
+            </p>
           </div>
         </div>
 
