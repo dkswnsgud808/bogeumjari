@@ -89,10 +89,10 @@ export default function BreastTimerFullScreen({
       : micStatus === 'hearing'
       ? '음성 듣는 중...'
       : micStatus === 'listening'
-      ? "마이크 켜짐 · '모유수유 끝났어' 말하면 자동 저장"
+      ? "듣고 있어요 · '모유수유 끝났어' 말하면 자동 저장"
       : micStatus === 'unsupported'
       ? '이 브라우저는 상시 음성을 지원하지 않아요'
-      : '마이크 대기 중 · 눌러서 음성 다시 켜기';
+      : '마이크 켜기 · 눌러서 음성으로 말하기';
 
   return (
     <div
@@ -217,7 +217,7 @@ export default function BreastTimerFullScreen({
                   {micHint ||
                     (isMicActive
                       ? '반대쪽 전환: "오른쪽으로 바꿔" / "왼쪽으로 바꿔"'
-                      : '아래 큰 정지 버튼은 언제든 한 번에 작동해요')}
+                      : '누른 뒤 "모유수유 끝났어" 또는 "오른쪽으로 바꿔"라고 말씀하세요')}
                 </p>
               )}
             </div>

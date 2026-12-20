@@ -44,7 +44,6 @@ function extractDeltaText(fullText, consumedText) {
   if (full.startsWith(consumed)) {
     return full.slice(consumed.length).replace(/^[,.\s]+/, '').trim();
   }
-  // iOS가 공백/문장부호를 소폭 교정했을 때 앞단어 기준으로 차분 추출
   const fullWords = full.split(/\s+/);
   const consumedWords = consumed.split(/\s+/);
   if (fullWords.length <= consumedWords.length) return '';
@@ -86,7 +85,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const [showSlowStartHint, setShowSlowStartHint] = useState(false);
 
   const recognitionRef = useRef(null);
-  const iosSingletonRef = useRef(null);
   const isRunningRef = useRef(false);
   const timerModeRef = useRef(false);
   const consumedTextRef = useRef('');
@@ -98,6 +96,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
   const autoRestartCountRef = useRef(0);
 
   const silenceTimerRef = useRef(null);
+  const postSpeechStopTimerRef = useRef(null);
   const autoRestartTimerRef = useRef(null);
   const stopFallbackTimerRef = useRef(null);
   const slowHintTimerRef = useRef(null);
@@ -150,6 +149,10 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
     }
+    if (postSpeechStopTimerRef.current) {
+      window.clearTimeout(postSpeechStopTimerRef.current);
+      postSpeechStopTimerRef.current = null;
+    }
     if (autoRestartTimerRef.current) {
       window.clearTimeout(autoRestartTimerRef.current);
       autoRestartTimerRef.current = null;
@@ -175,8 +178,13 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     instance.onend = null;
   };
 
-  // 실행 중일 때만 abort() 호출 — 유휴 상태 iOS WebKit abort()는 마이크 잠금을 유발함
-  const abortIfRunning = () => {
+  /**
+   * 실행 중인 SpeechRecognition 인스턴스를 안전하게 종료합니다.
+   * - iOS WebKit에서 인스턴스를 절대 재사용하지 않고 항상 폐기(null)합니다.
+   * - 일반 종료 시에는 stop()으로 AVAudioSession이 정상 해제되게 하고,
+   *   언마운트/백그라운드 전환/새 세션 즉시 시작 시에만 abort()를 함께 호출합니다.
+   */
+  const stopActiveRecognition = ({ immediateAbort = false } = {}) => {
     clearTimers();
     const current = recognitionRef.current;
     const wasRunning = isRunningRef.current;
@@ -186,14 +194,21 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     detachHandlers(current);
     if (wasRunning) {
       try {
-        current.abort();
+        current.stop();
       } catch {
-        // ignore abort errors
+        // ignore stop errors
+      }
+      if (immediateAbort) {
+        try {
+          current.abort();
+        } catch {
+          // ignore abort errors
+        }
       }
     }
   };
 
-  const stopCleanForTimer = () => {
+  const stopCleanForTimer = ({ immediateAbort = false } = {}) => {
     sessionIdRef.current += 1;
     timerModeRef.current = false;
     submittedRef.current = true;
@@ -201,23 +216,48 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     lastChunkRef.current = '';
     transcriptRef.current = '';
     autoRestartCountRef.current = 0;
-    abortIfRunning();
+    stopActiveRecognition({ immediateAbort });
     emitTimerVoice({ micStatus: 'paused', liveTranscript: '', micHint: '' });
   };
 
+  // 아이폰 화면 잠금 / 앱 전환 시 오디오 세션이 데드락에 걸리지 않도록 즉시 정리
   useEffect(() => {
-    return () => {
+    const handleHidden = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') return;
+      if (!isRunningRef.current && !timerModeRef.current) return;
       sessionIdRef.current += 1;
       timerModeRef.current = false;
-      abortIfRunning();
+      submittedRef.current = true;
+      transcriptRef.current = '';
+      lastChunkRef.current = '';
+      setTranscript('');
+      setShowSlowStartHint(false);
+      stopActiveRecognition({ immediateAbort: true });
+      setMode((prev) => (prev === 'listening' ? 'idle' : prev));
+      emitTimerVoice({ micStatus: 'paused', liveTranscript: '', micHint: '' });
+    };
+
+    document.addEventListener('visibilitychange', handleHidden);
+    window.addEventListener('pagehide', handleHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', handleHidden);
+      window.removeEventListener('pagehide', handleHidden);
+      sessionIdRef.current += 1;
+      timerModeRef.current = false;
+      stopActiveRecognition({ immediateAbort: true });
     };
   }, []);
 
+  /**
+   * 매 호출마다 항상 완전히 새로운 SpeechRecognition 인스턴스를 생성합니다.
+   * - iOS WebKit은 기존 인스턴스를 재사용하면 두 번째 .start()가 예외 없이 무응답 상태가 되므로 절대 재사용하지 않습니다.
+   * - iOS에서는 continuous = false를 사용해 발화 후 WebKit 스스로 onend와 함께 마이크 하드웨어를 자연 해제하도록 합니다.
+   */
   const createRecognizer = (SpeechRecognition) => {
     const rec = new SpeechRecognition();
     rec.lang = 'ko-KR';
     rec.interimResults = true;
-    rec.continuous = true;
+    rec.continuous = !isIOS;
     rec.maxAlternatives = 1;
     return rec;
   };
@@ -227,7 +267,9 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     submittedRef.current = true;
     isRunningRef.current = false;
     clearTimers();
+    const current = recognitionRef.current;
     recognitionRef.current = null;
+    if (current) detachHandlers(current);
 
     const captured = transcriptRef.current.trim();
     if (captured) {
@@ -240,7 +282,48 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     }
   };
 
-  const handleParsedChunk = (sessionId, fullText, chunk, { isFinalTrigger }) => {
+  const finalizeIOSTimerSession = (sessionId) => {
+    if (sessionId !== sessionIdRef.current || submittedRef.current) return;
+    submittedRef.current = true;
+    isRunningRef.current = false;
+    timerModeRef.current = false;
+    clearTimers();
+    const current = recognitionRef.current;
+    recognitionRef.current = null;
+    if (current) detachHandlers(current);
+
+    const captured = lastChunkRef.current.trim();
+    lastChunkRef.current = '';
+    if (!captured) {
+      emitTimerVoice({
+        micStatus: 'paused',
+        liveTranscript: '',
+        micHint: '음성이 들리지 않았어요 · 다시 눌러 말씀하거나 아래 큰 정지 버튼을 눌러 주세요',
+      });
+      return;
+    }
+
+    const parsed = parseNaturalInput(captured, {
+      now: new Date(),
+      members: membersRef.current,
+      activeBabyName: activeBabyNameRef.current,
+      hasActiveTimer: true,
+    });
+
+    if (parsed.intent !== 'unknown' && parsed.data) {
+      emitTimerVoice({ micStatus: 'paused', liveTranscript: '', micHint: '' });
+      onSubmitTextRef.current(captured, 'voice');
+    } else {
+      emitTimerVoice({
+        micStatus: 'paused',
+        liveTranscript: '',
+        micHint: `"${captured}" · 종료하려면 "모유수유 끝났어"라고 말씀해 주세요`,
+      });
+    }
+  };
+
+  // 비-iOS(안드로이드/데스크톱) 연속 모드 전용 발화 처리
+  const handleContinuousChunk = (sessionId, fullText, chunk, { isFinalTrigger }) => {
     if (sessionId !== sessionIdRef.current) return;
     const cleaned = (chunk || '').trim();
     if (!cleaned) return;
@@ -252,7 +335,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       hasActiveTimer: Boolean(activeTimerRef.current) || timerModeRef.current,
     });
 
-    // 1) 타이머 상시 마이크 모드
     if (timerModeRef.current) {
       if (parsed.intent === 'timer_stop' || parsed.intent === 'timer_cancel') {
         consumedTextRef.current = fullText;
@@ -274,7 +356,6 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         consumedTextRef.current = fullText;
         lastChunkRef.current = '';
         emitTimerVoice({ micStatus: 'listening', liveTranscript: '', micHint: '' });
-        // 수유 중 주변 대화/아기 소리는 조용히 무시하고 유효한 기록만 저장
         if (parsed.intent !== 'unknown' && parsed.data) {
           onSubmitTextRef.current(cleaned, 'voice');
         }
@@ -282,9 +363,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       return;
     }
 
-    // 2) 일반 단발 마이크 시트 모드
     if (parsed.intent === 'timer_start') {
-      // 핵심: 마이크를 절대 끄지 않고 그대로 타이머 상시 모드로 핸드오프 (iOS 재요청/잠금 방지)
       timerModeRef.current = true;
       consumedTextRef.current = fullText;
       lastChunkRef.current = '';
@@ -304,14 +383,15 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       transcriptRef.current = '';
       setTranscript('');
       setMode('idle');
-      abortIfRunning();
+      stopActiveRecognition();
       onSubmitTextRef.current(cleaned, 'voice');
     }
   };
 
   const startRecognitionSession = ({ forTimer = false, isAutoRestart = false } = {}) => {
     const SpeechRecognition = getSpeechRecognitionConstructor();
-    abortIfRunning();
+    // 기존에 아직 열려 있는 세션이 있으면 완전히 정리 후 새 인스턴스 생성
+    stopActiveRecognition({ immediateAbort: true });
 
     sessionIdRef.current += 1;
     const sessionId = sessionIdRef.current;
@@ -336,7 +416,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
         emitTimerVoice({
           micStatus: 'unsupported',
           liveTranscript: '',
-          micHint: '이 브라우저는 상시 마이크를 지원하지 않아요. 큰 정지 버튼을 눌러 주세요.',
+          micHint: '이 브라우저는 음성 인식을 지원하지 않아요. 큰 정지 버튼을 눌러 주세요.',
         });
       } else {
         setVoiceError('이 브라우저는 음성 인식을 지원하지 않아 텍스트 입력으로 열었어요.');
@@ -353,256 +433,268 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
       setMode('listening');
     }
 
-    const bindAndStart = (recognition) => {
-      const markReady = () => {
-        if (sessionId !== sessionIdRef.current) return;
-        if (slowHintTimerRef.current) {
-          window.clearTimeout(slowHintTimerRef.current);
-          slowHintTimerRef.current = null;
-        }
-        setShowSlowStartHint(false);
-        if (timerModeRef.current) {
-          emitTimerVoice({ micStatus: 'listening', liveTranscript: lastChunkRef.current, micHint: '' });
-        } else {
-          setListeningPhase((prev) => (prev === 'hearing' ? 'hearing' : 'listening'));
-        }
-      };
+    const recognition = createRecognizer(SpeechRecognition);
 
-      recognition.onstart = markReady;
-      recognition.onaudiostart = markReady;
-
-      recognition.onspeechstart = () => {
-        if (sessionId !== sessionIdRef.current) return;
-        if (slowHintTimerRef.current) {
-          window.clearTimeout(slowHintTimerRef.current);
-          slowHintTimerRef.current = null;
-        }
-        setShowSlowStartHint(false);
-        if (timerModeRef.current) {
-          emitTimerVoice({ micStatus: 'hearing', liveTranscript: lastChunkRef.current, micHint: '' });
-        } else {
-          setListeningPhase('hearing');
-        }
-      };
-
-      recognition.onresult = (event) => {
-        if (sessionId !== sessionIdRef.current) return;
-        if (slowHintTimerRef.current) {
-          window.clearTimeout(slowHintTimerRef.current);
-          slowHintTimerRef.current = null;
-        }
-        setShowSlowStartHint(false);
-        autoRestartCountRef.current = 0;
-
-        if (silenceTimerRef.current) {
-          window.clearTimeout(silenceTimerRef.current);
-          silenceTimerRef.current = null;
-        }
-
-        const pieces = [];
-        for (let i = 0; i < event.results.length; i += 1) {
-          const piece = (event.results[i]?.[0]?.transcript || '').trim();
-          if (piece) pieces.push(piece);
-        }
-        const fullText = pieces.join(' ').trim();
-        const newChunk = extractDeltaText(fullText, consumedTextRef.current);
-        const latestIsFinal = Boolean(event.results[event.results.length - 1]?.isFinal);
-
-        if (!newChunk) return;
-        lastChunkRef.current = newChunk;
-
-        if (timerModeRef.current) {
-          emitTimerVoice({ micStatus: 'hearing', liveTranscript: newChunk, micHint: '' });
-        } else {
-          transcriptRef.current = newChunk;
-          setTranscript(newChunk);
-          setListeningPhase('hearing');
-        }
-
-        if (latestIsFinal) {
-          handleParsedChunk(sessionId, fullText, newChunk, { isFinalTrigger: true });
-          return;
-        }
-
-        // interim 결과 빠른 판정 (타이머 시작/종료/전환은 짧게 대기 후 즉시 반응)
-        const quickParsed = parseNaturalInput(newChunk, {
-          now: new Date(),
-          members: membersRef.current,
-          activeBabyName: activeBabyNameRef.current,
-          hasActiveTimer: Boolean(activeTimerRef.current) || timerModeRef.current,
-        });
-        const waitMs =
-          quickParsed.intent === 'timer_stop' ||
-          quickParsed.intent === 'timer_switch' ||
-          quickParsed.intent === 'timer_cancel'
-            ? 450
-            : quickParsed.intent === 'timer_start' && !timerModeRef.current
-            ? 500
-            : 1100;
-
-        silenceTimerRef.current = window.setTimeout(() => {
-          handleParsedChunk(sessionId, fullText, newChunk, { isFinalTrigger: true });
-        }, waitMs);
-      };
-
-      recognition.onnomatch = () => {
-        if (sessionId !== sessionIdRef.current) return;
-        if (!timerModeRef.current && !transcriptRef.current.trim()) {
-          setListeningPhase('no-match');
-        }
-      };
-
-      recognition.onerror = (event) => {
-        if (sessionId !== sessionIdRef.current) return;
-        clearTimers();
-        isRunningRef.current = false;
-        const errCode = event?.error || 'unknown';
-
-        // 타이머 상시 모드에서는 오류 팝업 없이 조용히 절전 안내로 전환
-        if (timerModeRef.current) {
-          if (errCode === 'no-speech') {
-            // onend에서 필요 시 제한적 재시작 시도
-            return;
-          }
-          if (
-            errCode === 'not-allowed' ||
-            errCode === 'service-not-allowed' ||
-            errCode === 'audio-capture'
-          ) {
-            iosSingletonRef.current = null;
-            recognitionRef.current = null;
-            timerModeRef.current = false;
-            emitTimerVoice({
-              micStatus: 'paused',
-              liveTranscript: '',
-              micHint:
-                errCode === 'not-allowed' || errCode === 'service-not-allowed'
-                  ? '마이크 권한이 차단됐어요. 아래 큰 정지 버튼으로 언제든 저장할 수 있어요.'
-                  : '마이크가 잠시 절전됐어요. 여기를 눌러 다시 켜거나 큰 정지 버튼을 눌러 주세요.',
-            });
-            return;
-          }
-          iosSingletonRef.current = null;
-          recognitionRef.current = null;
-          emitTimerVoice({
-            micStatus: 'paused',
-            liveTranscript: '',
-            micHint: '마이크가 잠시 멈췄어요. 여기를 눌러 다시 켜거나 아래 큰 정지 버튼을 눌러 주세요.',
-          });
-          return;
-        }
-
-        // 일반 단발 모드
-        if ((errCode === 'aborted' || errCode === 'no-speech') && transcriptRef.current.trim()) {
-          finalizeNormalSession(sessionId);
-          return;
-        }
-
-        if (errCode === 'no-speech') {
-          recognitionRef.current = null;
-          submittedRef.current = true;
-          setListeningPhase('no-match');
-          return;
-        }
-
-        if (errCode === 'aborted' || errCode === 'audio-capture') {
-          iosSingletonRef.current = null;
-          recognitionRef.current = null;
-          submittedRef.current = true;
-          setLastErrorCode(errCode);
-          setListeningPhase('stalled');
-          return;
-        }
-
-        iosSingletonRef.current = null;
-        recognitionRef.current = null;
-        submittedRef.current = true;
-        setLastErrorCode(errCode);
-        const msg =
-          errCode === 'not-allowed' || errCode === 'service-not-allowed'
-            ? isIOS
-              ? '마이크 권한이 차단되어 있어요. Safari 주소창 왼쪽 아이콘 → 웹 사이트 설정 → 마이크 → "허용"으로 바꾸거나, 아래 키보드 마이크(🎙️)로 바로 말씀하세요.'
-              : '마이크 권한이 차단되어 있어요. 브라우저 설정에서 마이크를 허용하거나 텍스트로 입력해 주세요.'
-            : errCode === 'network'
-            ? '네트워크 문제로 음성 인식이 끊겼어요. 다시 시도하거나 텍스트로 입력해 주세요.'
-            : `음성 인식 중 문제가 생겼어요 (${errCode}). 다시 말하거나 텍스트로 입력해 주세요.`;
-        setVoiceError(msg);
-        setMode('text');
-      };
-
-      recognition.onend = () => {
-        if (sessionId !== sessionIdRef.current) return;
-        isRunningRef.current = false;
-        if (silenceTimerRef.current) {
-          window.clearTimeout(silenceTimerRef.current);
-          silenceTimerRef.current = null;
-        }
-
-        if (timerModeRef.current && activeTimerRef.current) {
-          if (autoRestartCountRef.current < 2) {
-            autoRestartCountRef.current += 1;
-            autoRestartTimerRef.current = window.setTimeout(() => {
-              if (!timerModeRef.current || !activeTimerRef.current) return;
-              startRecognitionSession({ forTimer: true, isAutoRestart: true });
-            }, 350);
-          } else {
-            timerModeRef.current = false;
-            emitTimerVoice({
-              micStatus: 'paused',
-              liveTranscript: '',
-              micHint: '마이크가 자동 절전됐어요 · 여기를 누르거나 아래 큰 종료 버튼을 사용하세요',
-            });
-          }
-          return;
-        }
-
-        finalizeNormalSession(sessionId);
-      };
-
-      recognitionRef.current = recognition;
-      isRunningRef.current = true;
-      recognition.start();
+    const markReady = () => {
+      if (sessionId !== sessionIdRef.current) return;
+      if (slowHintTimerRef.current) {
+        window.clearTimeout(slowHintTimerRef.current);
+        slowHintTimerRef.current = null;
+      }
+      setShowSlowStartHint(false);
+      if (timerModeRef.current) {
+        emitTimerVoice({ micStatus: 'listening', liveTranscript: lastChunkRef.current, micHint: '' });
+      } else {
+        setListeningPhase((prev) => (prev === 'hearing' ? 'hearing' : 'listening'));
+      }
     };
 
-    let recognition = null;
-    if (isIOS && iosSingletonRef.current) {
-      recognition = iosSingletonRef.current;
-    } else {
-      recognition = createRecognizer(SpeechRecognition);
-      if (isIOS) iosSingletonRef.current = recognition;
-    }
+    recognition.onstart = markReady;
+    recognition.onaudiostart = markReady;
 
-    try {
-      bindAndStart(recognition);
-    } catch {
-      detachHandlers(recognition);
-      iosSingletonRef.current = null;
+    recognition.onspeechstart = () => {
+      if (sessionId !== sessionIdRef.current) return;
+      if (slowHintTimerRef.current) {
+        window.clearTimeout(slowHintTimerRef.current);
+        slowHintTimerRef.current = null;
+      }
+      setShowSlowStartHint(false);
+      if (timerModeRef.current) {
+        emitTimerVoice({ micStatus: 'hearing', liveTranscript: lastChunkRef.current, micHint: '' });
+      } else {
+        setListeningPhase('hearing');
+      }
+    };
+
+    recognition.onresult = (event) => {
+      if (sessionId !== sessionIdRef.current) return;
+      if (slowHintTimerRef.current) {
+        window.clearTimeout(slowHintTimerRef.current);
+        slowHintTimerRef.current = null;
+      }
+      setShowSlowStartHint(false);
+      autoRestartCountRef.current = 0;
+
+      const pieces = [];
+      for (let i = 0; i < event.results.length; i += 1) {
+        const piece = (event.results[i]?.[0]?.transcript || '').trim();
+        if (piece) pieces.push(piece);
+      }
+      const fullText = pieces.join(' ').trim();
+      if (!fullText) return;
+
+      // iOS 경로: onresult 안에서 절대 abort()/stop()을 부르지 않고 자연스러운 onend 종료를 기다림
+      if (isIOS) {
+        if (timerModeRef.current) {
+          lastChunkRef.current = fullText;
+          emitTimerVoice({ micStatus: 'hearing', liveTranscript: fullText, micHint: '' });
+        } else {
+          transcriptRef.current = fullText;
+          setTranscript(fullText);
+          setListeningPhase('hearing');
+        }
+
+        // 간혹 iOS WebKit이 발화 종료 후 onend를 지연시킬 때만 1.8초 뒤 stop()으로 자연 종료 유도
+        if (postSpeechStopTimerRef.current) {
+          window.clearTimeout(postSpeechStopTimerRef.current);
+        }
+        postSpeechStopTimerRef.current = window.setTimeout(() => {
+          if (sessionId !== sessionIdRef.current || submittedRef.current) return;
+          if (recognitionRef.current && isRunningRef.current) {
+            try {
+              recognitionRef.current.stop();
+            } catch {
+              // ignore
+            }
+          }
+          stopFallbackTimerRef.current = window.setTimeout(() => {
+            if (sessionId !== sessionIdRef.current || submittedRef.current) return;
+            if (timerModeRef.current) {
+              finalizeIOSTimerSession(sessionId);
+            } else {
+              finalizeNormalSession(sessionId);
+            }
+          }, 800);
+        }, 1800);
+        return;
+      }
+
+      // 비-iOS 연속(continuous) 경로
+      if (silenceTimerRef.current) {
+        window.clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
+
+      const newChunk = extractDeltaText(fullText, consumedTextRef.current);
+      const latestIsFinal = Boolean(event.results[event.results.length - 1]?.isFinal);
+      if (!newChunk) return;
+      lastChunkRef.current = newChunk;
+
+      if (timerModeRef.current) {
+        emitTimerVoice({ micStatus: 'hearing', liveTranscript: newChunk, micHint: '' });
+      } else {
+        transcriptRef.current = newChunk;
+        setTranscript(newChunk);
+        setListeningPhase('hearing');
+      }
+
+      if (latestIsFinal) {
+        handleContinuousChunk(sessionId, fullText, newChunk, { isFinalTrigger: true });
+        return;
+      }
+
+      const quickParsed = parseNaturalInput(newChunk, {
+        now: new Date(),
+        members: membersRef.current,
+        activeBabyName: activeBabyNameRef.current,
+        hasActiveTimer: Boolean(activeTimerRef.current) || timerModeRef.current,
+      });
+      const waitMs =
+        quickParsed.intent === 'timer_stop' ||
+        quickParsed.intent === 'timer_switch' ||
+        quickParsed.intent === 'timer_cancel'
+          ? 450
+          : quickParsed.intent === 'timer_start' && !timerModeRef.current
+          ? 500
+          : 1100;
+
+      silenceTimerRef.current = window.setTimeout(() => {
+        handleContinuousChunk(sessionId, fullText, newChunk, { isFinalTrigger: true });
+      }, waitMs);
+    };
+
+    recognition.onnomatch = () => {
+      if (sessionId !== sessionIdRef.current) return;
+      if (!timerModeRef.current && !transcriptRef.current.trim()) {
+        setListeningPhase('no-match');
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (sessionId !== sessionIdRef.current) return;
+      clearTimers();
       isRunningRef.current = false;
-      recognitionRef.current = null;
-      try {
-        const fresh = createRecognizer(SpeechRecognition);
-        if (isIOS) iosSingletonRef.current = fresh;
-        bindAndStart(fresh);
-      } catch {
-        iosSingletonRef.current = null;
-        isRunningRef.current = false;
+      const errCode = event?.error || 'unknown';
+
+      if (timerModeRef.current) {
+        if ((errCode === 'aborted' || errCode === 'no-speech') && lastChunkRef.current.trim()) {
+          if (isIOS) {
+            finalizeIOSTimerSession(sessionId);
+          } else {
+            handleContinuousChunk(sessionId, lastChunkRef.current, lastChunkRef.current, {
+              isFinalTrigger: true,
+            });
+          }
+          return;
+        }
+        if (errCode === 'no-speech' && !isIOS) {
+          return;
+        }
+        detachHandlers(recognition);
         recognitionRef.current = null;
-        if (forTimer) {
+        timerModeRef.current = false;
+        submittedRef.current = true;
+        emitTimerVoice({
+          micStatus: 'paused',
+          liveTranscript: '',
+          micHint:
+            errCode === 'not-allowed' || errCode === 'service-not-allowed'
+              ? '마이크 권한이 차단됐어요. 아래 큰 정지 버튼으로 언제든 저장할 수 있어요.'
+              : '여기를 눌러 마이크를 다시 켜거나 아래 큰 정지 버튼을 눌러 주세요.',
+        });
+        return;
+      }
+
+      if ((errCode === 'aborted' || errCode === 'no-speech') && transcriptRef.current.trim()) {
+        finalizeNormalSession(sessionId);
+        return;
+      }
+
+      detachHandlers(recognition);
+      recognitionRef.current = null;
+      submittedRef.current = true;
+
+      if (errCode === 'no-speech') {
+        setListeningPhase('no-match');
+        return;
+      }
+
+      if (errCode === 'aborted' || errCode === 'audio-capture') {
+        setLastErrorCode(errCode);
+        setListeningPhase('stalled');
+        return;
+      }
+
+      setLastErrorCode(errCode);
+      const msg =
+        errCode === 'not-allowed' || errCode === 'service-not-allowed'
+          ? isIOS
+            ? '마이크 권한이 차단되어 있어요. Safari 주소창 왼쪽 아이콘 → 웹 사이트 설정 → 마이크 → "허용"으로 바꾸거나, 아래 키보드 마이크(🎙️)로 바로 말씀하세요.'
+            : '마이크 권한이 차단되어 있어요. 브라우저 설정에서 마이크를 허용하거나 텍스트로 입력해 주세요.'
+          : errCode === 'network'
+          ? '네트워크 문제로 음성 인식이 끊겼어요. 다시 시도하거나 텍스트로 입력해 주세요.'
+          : `음성 인식 중 문제가 생겼어요 (${errCode}). 다시 말하거나 텍스트로 입력해 주세요.`;
+      setVoiceError(msg);
+      setMode('text');
+    };
+
+    recognition.onend = () => {
+      if (sessionId !== sessionIdRef.current) return;
+      isRunningRef.current = false;
+      clearTimers();
+
+      if (isIOS) {
+        if (timerModeRef.current) {
+          finalizeIOSTimerSession(sessionId);
+        } else {
+          finalizeNormalSession(sessionId);
+        }
+        return;
+      }
+
+      if (timerModeRef.current && activeTimerRef.current) {
+        if (autoRestartCountRef.current < 2) {
+          autoRestartCountRef.current += 1;
+          autoRestartTimerRef.current = window.setTimeout(() => {
+            if (!timerModeRef.current || !activeTimerRef.current) return;
+            startRecognitionSession({ forTimer: true, isAutoRestart: true });
+          }, 350);
+        } else {
           timerModeRef.current = false;
           emitTimerVoice({
             micStatus: 'paused',
             liveTranscript: '',
-            micHint: '여기를 눌러 마이크를 켜거나 아래 큰 종료 버튼을 사용하세요.',
+            micHint: '마이크가 자동 절전됐어요 · 여기를 누르거나 아래 큰 종료 버튼을 사용하세요',
           });
-        } else {
-          submittedRef.current = true;
-          setListeningPhase('stalled');
         }
         return;
       }
+
+      finalizeNormalSession(sessionId);
+    };
+
+    try {
+      recognitionRef.current = recognition;
+      isRunningRef.current = true;
+      recognition.start();
+    } catch {
+      detachHandlers(recognition);
+      isRunningRef.current = false;
+      recognitionRef.current = null;
+      if (forTimer) {
+        timerModeRef.current = false;
+        emitTimerVoice({
+          micStatus: 'paused',
+          liveTranscript: '',
+          micHint: '여기를 눌러 마이크를 켜거나 아래 큰 종료 버튼을 사용하세요.',
+        });
+      } else {
+        submittedRef.current = true;
+        setListeningPhase('stalled');
+      }
+      return;
     }
 
-    // 절대 자동 abort()하지 않음! 권한 팝업 대기 중일 때 안내 문구만 표시
     slowHintTimerRef.current = window.setTimeout(() => {
       if (sessionId !== sessionIdRef.current || submittedRef.current) return;
       if (!transcriptRef.current.trim() && !lastChunkRef.current.trim()) {
@@ -669,7 +761,7 @@ const VoiceOmnibar = React.forwardRef(function VoiceOmnibar(
     transcriptRef.current = '';
     setTranscript('');
     setShowSlowStartHint(false);
-    abortIfRunning();
+    stopActiveRecognition();
     setMode('idle');
   };
 
